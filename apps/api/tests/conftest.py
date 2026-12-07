@@ -14,7 +14,19 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from pymilvus import MilvusClient
+from pydantic_settings import SettingsConfigDict
 from sqlalchemy.engine import make_url
+
+from rag_service.integrations.milvus import connection_options, initialize_collection
+from rag_service.settings import Settings
+
+
+class IsolatedSettings(Settings):
+    model_config = SettingsConfigDict(env_file=None)
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings):
+        return (init_settings,)
 
 
 @pytest.fixture(scope="module")
@@ -97,15 +109,26 @@ def model_server():
 
 
 @pytest.fixture(scope="module")
-def ready_index(test_database_url):
-    from rag_service.integrations.milvus import initialize_collection
-    from rag_service.settings import Settings
-
+def integration_settings(test_database_url):
     uri = os.environ.get("RAG_TEST_MILVUS_URI")
     if not uri:
         pytest.skip("RAG_TEST_MILVUS_URI is required for application startup")
-    settings = Settings(database_url=test_database_url, milvus_uri=uri, milvus_collection=f"rag_test_{uuid4().hex}")
-    with closing(MilvusClient(uri=uri)) as milvus:
+
+    def configure(*, milvus_collection=None, **overrides):
+        return IsolatedSettings(
+            database_url=test_database_url,
+            milvus_uri=uri,
+            milvus_collection=milvus_collection or f"rag_test_{uuid4().hex}",
+            **overrides,
+        )
+
+    return configure
+
+
+@pytest.fixture(scope="module")
+def ready_index(integration_settings):
+    settings = integration_settings()
+    with closing(MilvusClient(**connection_options(settings))) as milvus:
         try:
             initialize_collection(settings)
             yield settings
@@ -115,13 +138,9 @@ def ready_index(test_database_url):
 
 
 @pytest.fixture
-def backend_settings(ready_index, model_server):
-    from rag_service.settings import Settings
-
+def backend_settings(ready_index, model_server, integration_settings):
     url, _ = model_server
-    return Settings(
-        database_url=ready_index.database_url,
-        milvus_uri=ready_index.milvus_uri,
+    return integration_settings(
         milvus_collection=ready_index.milvus_collection,
         siliconflow_base_url=url,
         siliconflow_api_key="rag-test",

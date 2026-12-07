@@ -32,7 +32,7 @@ async def connect_backend(settings: Settings) -> AsyncIterator[Backend]:
         try:
             async with asyncio.timeout(settings.upstream_timeout_seconds), engine.connect() as connection:
                 await connection.execute(select(KnowledgeChunk).limit(0))
-        except (SQLAlchemyError, OSError, TimeoutError):
+        except (SQLAlchemyError, OSError):
             raise RuntimeError("无法访问 PostgreSQL 业务表，请检查连接配置并执行 Alembic 迁移。") from None
 
         index = MilvusIndex(settings)

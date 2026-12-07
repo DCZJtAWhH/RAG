@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+from grpc import RpcError, StatusCode
 from pymilvus import AnnSearchRequest, AsyncMilvusClient, DataType, Function, FunctionType, MilvusClient, RRFRanker
 from pymilvus.client.types import LoadState
 from pymilvus.exceptions import DataNotMatchException, DataTypeNotMatchException, MilvusException, ParamError
@@ -20,7 +21,25 @@ INDEX_SPECS = (
     (DENSE_FIELD, "AUTOINDEX", DENSE_METRIC),
     (SPARSE_FIELD, "SPARSE_INVERTED_INDEX", SPARSE_METRIC),
 )
-MILVUS_PARAMETER_ERROR_CODES = {1100, 1101, 1102}
+MILVUS_OPERATION_ERRORS = (MilvusException, RpcError, OSError)
+MILVUS_PARAMETER_ERROR_CODES = {1100, 1101, 1102, StatusCode.INVALID_ARGUMENT, StatusCode.OUT_OF_RANGE}
+MILVUS_PERMANENT_ERROR_CODES = MILVUS_PARAMETER_ERROR_CODES | {
+    StatusCode.ALREADY_EXISTS,
+    StatusCode.FAILED_PRECONDITION,
+    StatusCode.PERMISSION_DENIED,
+    StatusCode.UNAUTHENTICATED,
+    StatusCode.UNIMPLEMENTED,
+}
+
+
+def _error_code(error: MilvusException | RpcError | OSError) -> int | StatusCode | None:
+    if isinstance(error, (ParamError, DataNotMatchException, DataTypeNotMatchException)):
+        return StatusCode.INVALID_ARGUMENT
+    if isinstance(error, RpcError):
+        return error.code()
+    if isinstance(error, MilvusException):
+        return error.code
+    return None
 
 
 def connection_options(settings: Settings) -> dict:
@@ -148,7 +167,7 @@ class MilvusIndex:
         try:
             async with asyncio.timeout(self.timeout):
                 state = await self.client.get_load_state(self.collection, timeout=self.timeout)
-        except (MilvusException, OSError, TimeoutError):
+        except MILVUS_OPERATION_ERRORS:
             raise RuntimeError("无法访问 Milvus 集合，请检查连接配置并执行 Milvus 初始化。") from None
         if state.get("state") != LoadState.Loaded:
             raise RuntimeError("Milvus 集合尚未加载，请执行 Milvus 初始化。")
@@ -167,12 +186,13 @@ class MilvusIndex:
                 consistency_level="Strong",
                 timeout=self.timeout,
             )
-        except MilvusException as error:
-            if isinstance(error, (ParamError, DataNotMatchException, DataTypeNotMatchException)) or (
-                error.code in MILVUS_PARAMETER_ERROR_CODES
-            ):
+        except MILVUS_OPERATION_ERRORS as error:
+            code = _error_code(error)
+            if code in MILVUS_PARAMETER_ERROR_CODES:
                 raise UpstreamError("Milvus 拒绝了索引写入参数。", retryable=False) from error
-            raise UpstreamError("Milvus 索引写入或可见性检查失败。", retryable=True) from error
+            raise UpstreamError(
+                "Milvus 索引写入或可见性检查失败。", retryable=code not in MILVUS_PERMANENT_ERROR_CODES
+            ) from error
 
         if len(rows) != 1 or rows[0].get(ID_FIELD) != knowledge_id:
             raise UpstreamError("Milvus 索引尚未达到可查询状态。", retryable=True)
@@ -194,6 +214,8 @@ class MilvusIndex:
                 consistency_level="Strong",
                 timeout=self.timeout,
             )
-        except MilvusException as error:
-            raise UpstreamError("Milvus 混合召回失败。", retryable=True) from error
+        except MILVUS_OPERATION_ERRORS as error:
+            raise UpstreamError(
+                "Milvus 混合召回失败。", retryable=_error_code(error) not in MILVUS_PERMANENT_ERROR_CODES
+            ) from error
         return [hit[ID_FIELD] for hit in results[0]] if results else []

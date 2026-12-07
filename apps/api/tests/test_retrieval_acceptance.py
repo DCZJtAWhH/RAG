@@ -3,7 +3,6 @@ import json
 import os
 from contextlib import closing
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,19 +10,14 @@ from pymilvus import MilvusClient
 
 from rag_service.app import create_app
 from rag_service.integrations.milvus import connection_options, initialize_collection
-from rag_service.settings import Settings
 from rag_service.worker import run_worker
 
 
-def test_fixed_corpus_hybrid_retrieval_with_hosted_models(test_database_url):
-    uri = os.environ.get("RAG_TEST_MILVUS_URI")
+def test_fixed_corpus_hybrid_retrieval_with_hosted_models(integration_settings):
     api_key = os.environ.get("RAG_TEST_REAL_SILICONFLOW_API_KEY")
-    if not uri or not api_key:
-        pytest.skip("Set RAG_TEST_MILVUS_URI and RAG_TEST_REAL_SILICONFLOW_API_KEY for hosted-model acceptance")
-    settings = Settings(
-        database_url=test_database_url,
-        milvus_uri=uri,
-        milvus_collection=f"rag_test_{uuid4().hex}",
+    if not api_key:
+        pytest.skip("Set RAG_TEST_REAL_SILICONFLOW_API_KEY for hosted-model acceptance")
+    settings = integration_settings(
         siliconflow_base_url="https://api.siliconflow.cn/v1",
         siliconflow_api_key=api_key,
     )

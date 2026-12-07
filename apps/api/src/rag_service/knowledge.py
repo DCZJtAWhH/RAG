@@ -1,18 +1,16 @@
 from datetime import datetime
 from typing import Annotated
-from unicodedata import normalize
 
 from fastapi import APIRouter, HTTPException, Path, Query
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 
 from rag_service.db.models import KnowledgeChunk, KnowledgeStatus
 from rag_service.dependencies import AppSettings, DatabaseSession
-from rag_service.knowledge_text import format_retrieval_text
+from rag_service.knowledge_text import RequiredText, TextProblem, check_text, format_retrieval_text
 from rag_service.settings import Settings
 
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
-RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, strict=True)]
 
 
 class KnowledgeCreate(BaseModel):
@@ -54,21 +52,17 @@ def validate_knowledge_text(knowledge: KnowledgeCreate, settings: Settings) -> N
     ]
     errors = []
     for location, value, limit in fields:
-        try:
-            byte_length = len(value.encode("utf-8"))
-        except UnicodeEncodeError:
-            errors.append({"loc": ["body", *location], "msg": "文本包含无效字符"})
+        problem = check_text(value, limit)
+        if problem is None:
             continue
-        if "\0" in value:
-            errors.append({"loc": ["body", *location], "msg": "文本包含无效字符"})
-        elif byte_length > limit:
-            errors.append({"loc": ["body", *location], "msg": f"文本不能超过 {limit} 个 UTF-8 字节"})
+        message = f"文本不能超过 {limit} 个 UTF-8 字节" if problem is TextProblem.BYTE_LIMIT else "文本包含无效字符"
+        errors.append({"loc": ["body", *location], "msg": message})
     if errors:
         raise HTTPException(status_code=422, detail=errors)
 
     text = format_retrieval_text(knowledge.questions, knowledge.answer)
     limit = settings.knowledge_text_max_bytes
-    if max(len(text.encode("utf-8")), len(normalize("NFKC", text).encode("utf-8"))) > limit:
+    if check_text(text, limit, normalize_for_model=True) is TextProblem.BYTE_LIMIT:
         raise HTTPException(
             status_code=422,
             detail=[{"loc": ["body"], "msg": f"问法与答案组成的检索文本不能超过 {limit} 个 UTF-8 字节"}],

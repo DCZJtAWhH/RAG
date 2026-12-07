@@ -1,34 +1,22 @@
 import asyncio
 import os
 from contextlib import closing
-from uuid import uuid4
 
-import pytest
 from fastapi.testclient import TestClient
+from pymilvus import MilvusClient
 
 from rag_service.app import create_app
-from rag_service.settings import Settings
+from rag_service.integrations.milvus import connection_options, initialize_collection
+from rag_service.worker import run_worker
 
 
-def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_url, model_server):
-    milvus_uri = os.environ.get("RAG_TEST_MILVUS_URI")
+def test_indexed_knowledge_is_immediately_searchable_through_api(integration_settings, model_server):
     model_url = os.environ.get("RAG_TEST_SILICONFLOW_BASE_URL", model_server[0])
-    if not milvus_uri:
-        pytest.skip("RAG_TEST_MILVUS_URI is required for indexing and retrieval integration")
-
-    from pymilvus import MilvusClient
-
-    from rag_service.integrations.milvus import initialize_collection
-    from rag_service.worker import run_worker
-
-    settings = Settings(
-        database_url=test_database_url,
-        milvus_uri=milvus_uri,
-        milvus_collection=f"rag_test_{uuid4().hex}",
+    settings = integration_settings(
         siliconflow_base_url=model_url,
         siliconflow_api_key=os.environ.get("RAG_TEST_SILICONFLOW_API_KEY", "rag-test"),
     )
-    with closing(MilvusClient(uri=milvus_uri)) as milvus:
+    with closing(MilvusClient(**connection_options(settings))) as milvus:
         try:
             initialize_collection(settings)
             with TestClient(create_app(settings)) as client:

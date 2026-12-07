@@ -1,5 +1,4 @@
 from time import perf_counter
-from unicodedata import normalize
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
@@ -9,8 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from rag_service.db.models import KnowledgeChunk, KnowledgeStatus
 from rag_service.dependencies import AppSettings, DatabaseSession
 from rag_service.integrations.errors import UpstreamError
-from rag_service.knowledge import RequiredText
-from rag_service.knowledge_text import format_retrieval_text
+from rag_service.knowledge_text import RequiredText, TextProblem, check_text, format_retrieval_text
 from rag_service.settings import BGE_M3_TEXT_MAX_BYTES
 
 router = APIRouter(prefix="/api/v1/retrieval", tags=["retrieval"])
@@ -63,13 +61,10 @@ class SearchResponse(BaseModel):
 
 
 def validate_search_text(value: str, label: str, max_bytes: int, *, normalize_for_model: bool = False) -> None:
-    try:
-        byte_length = len(value.encode("utf-8"))
-        if normalize_for_model:
-            byte_length = max(byte_length, len(normalize("NFKC", value).encode("utf-8")))
-    except UnicodeEncodeError:
-        raise HTTPException(status_code=422, detail=f"{label}包含无效字符。") from None
-    if "\0" in value or byte_length > max_bytes:
+    problem = check_text(value, max_bytes, normalize_for_model=normalize_for_model)
+    if problem is TextProblem.INVALID_ENCODING:
+        raise HTTPException(status_code=422, detail=f"{label}包含无效字符。")
+    if problem is not None:
         raise HTTPException(status_code=422, detail=f"{label}须为有效文本且不超过 {max_bytes} 个 UTF-8 字节。")
 
 
@@ -111,7 +106,7 @@ async def search(
         try:
             async with session.begin():
                 records = {record.id: record for record in await session.scalars(statement)}
-        except SQLAlchemyError as error:
+        except (SQLAlchemyError, OSError) as error:
             raise HTTPException(
                 status_code=503, detail={"stage": "postgres", "message": "无法从 PostgreSQL 读取知识原文。"}
             ) from error

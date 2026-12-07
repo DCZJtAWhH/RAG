@@ -60,7 +60,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
             try:
                 if await index_one(sessions, models, index, settings):
                     continue
-            except SQLAlchemyError as error:
+            except (SQLAlchemyError, OSError) as error:
                 logger.warning("PostgreSQL indexing operation failed (%s)", type(error).__name__)
             await asyncio.sleep(settings.worker_poll_seconds)
 
