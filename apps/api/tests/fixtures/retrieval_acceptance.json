@@ -1,0 +1,70 @@
+{
+  "knowledge": {
+    "K01": {
+      "category": "账户安全",
+      "questions": ["如何修改邮箱？"],
+      "answer": "在账户安全中选择更换绑定邮箱，验证原邮箱后确认新地址。"
+    },
+    "K02": {
+      "category": "故障排查",
+      "questions": ["如何处理登录错误 E1007？"],
+      "answer": "E1007 表示登录会话已过期。关闭当前登录页，重新发起登录。"
+    },
+    "K03": {
+      "category": "设备支持",
+      "questions": ["ThinkPad X1 Carbon Gen 12 如何开启键盘背光？"],
+      "answer": "在 ThinkPad X1 Carbon Gen 12 上按 Fn 和空格键，切换键盘背光亮度。"
+    },
+    "K04": {
+      "category": "账户安全",
+      "questions": ["如何重置登录密码？"],
+      "answer": "在登录页选择忘记密码，验证绑定邮箱后设置新登录密码。"
+    },
+    "K05": {
+      "category": "设备支持",
+      "questions": ["如何重置设备登录密码？"],
+      "answer": "联系设备管理员获取恢复码，再按设备的屏幕指示重置密码。"
+    },
+    "K06": {
+      "category": "设备支持",
+      "questions": ["ThinkPad X1 Carbon Gen 11 如何开启键盘背光？"],
+      "answer": "在 ThinkPad X1 Carbon Gen 11 上按 Fn 和空格键，切换键盘背光亮度。"
+    },
+    "K07": {
+      "category": "故障排查",
+      "questions": ["如何处理登录错误 E1008？"],
+      "answer": "E1008 表示验证码已过期。点击重新发送后输入新验证码。"
+    },
+    "K08": {
+      "category": "账户安全",
+      "questions": ["收不到绑定邮箱的验证码怎么办？"],
+      "answer": "检查邮箱的垃圾邮件文件夹并确认邮件地址，然后重新发送验证码。"
+    },
+    "K09": {
+      "category": "账户安全",
+      "questions": ["如何启用双重验证？"],
+      "answer": "在账户安全中开启双重验证，用验证器扫描二维码并保存恢复码。"
+    },
+    "K10": {
+      "category": "设备支持",
+      "questions": ["如何调整 ThinkPad X1 Carbon Gen 12 的屏幕亮度？"],
+      "answer": "使用功能键行的亮度键调整屏幕亮度。"
+    },
+    "K11": {
+      "category": "故障排查",
+      "questions": ["可以上网但无法打开登录页怎么办？"],
+      "answer": "清理浏览器缓存后使用无痕窗口，再检查代理设置。"
+    },
+    "K12": {
+      "category": "办公服务",
+      "questions": ["如何配置办公邮箱的邮件签名？"],
+      "answer": "在邮件客户端的签名设置中编辑并保存默认签名。"
+    }
+  },
+  "queries": [
+    {"expected": "K01", "query": "绑定的邮箱怎么换"},
+    {"expected": "K02", "query": "E1007"},
+    {"expected": "K03", "query": "X1 Carbon Gen 12 键盘灯怎么开"},
+    {"expected": "K04", "query": "忘记登录密码怎么办？", "category": "账户安全"}
+  ]
+}

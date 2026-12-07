@@ -14,7 +14,7 @@ def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_u
     milvus_uri = os.environ.get("RAG_TEST_MILVUS_URI")
     model_url = os.environ.get("RAG_TEST_SILICONFLOW_BASE_URL")
     if not milvus_uri or not model_url:
-        pytest.skip("Milvus and an embedding service are required for indexing integration")
+        pytest.skip("Milvus and a model service are required for indexing and retrieval integration")
 
     from pymilvus import MilvusClient
 
@@ -33,7 +33,7 @@ def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_u
             initialize_collection(settings)
             with TestClient(create_app(settings)) as client:
                 payload = {
-                    "category": "设备支持",
+                    "category": '设备"支持',
                     "questions": ["如何打开 X1 Carbon Gen 12 键盘背光？", "键盘灯怎么开？"],
                     "answer": "按 Fn 和空格键。",
                 }
@@ -46,6 +46,7 @@ def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_u
                 before = client.post("/api/v1/retrieval/search", json=query)
                 assert before.status_code == 200
                 assert before.json()["results"] == []
+                assert before.json()["debug"]["candidate_counts"] == {"fused": 0, "indexed": 0, "returned": 0}
 
                 asyncio.run(run_worker(settings, once=True))
 
@@ -59,6 +60,20 @@ def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_u
                 (hit,) = search.json()["results"]
                 expected = {"knowledge_id": knowledge_id, **payload}
                 assert {key: hit[key] for key in expected} == expected
+                assert hit["fusion_rank"] == 1
+                assert isinstance(hit["rerank_score"], (int, float))
+                debug = search.json()["debug"]
+                assert debug["top_k"] == {"dense": 50, "bm25": 50, "fusion": 50, "rerank": 10}
+                assert debug["candidate_counts"] == {"fused": 1, "indexed": 1, "returned": 1}
+                assert set(debug["timings_ms"]) == {"embedding", "recall", "postgres", "rerank", "total"}
+                assert all(value >= 0 for value in debug["timings_ms"].values())
+                matching = client.post("/api/v1/retrieval/search", json={**query, "category": '设备"支持'})
+                assert matching.status_code == 200
+                assert matching.json()["results"] == [hit]
+                other = client.post("/api/v1/retrieval/search", json={**query, "category": "设备"})
+                assert other.status_code == 200
+                assert other.json()["debug"]["candidate_counts"] == {"fused": 0, "indexed": 0, "returned": 0}
+                assert other.json()["results"] == []
 
                 stored = milvus.get(
                     settings.milvus_collection,

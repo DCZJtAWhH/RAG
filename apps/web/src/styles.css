@@ -127,7 +127,9 @@ h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; lett
 
 .retrieval-page { max-width: 800px; }
 .retrieval-panel { padding: clamp(16px, 3vw, 30px); }
-.search-feedback:not(:empty) { margin-top: 20px; }
+.search-feedback:not(:empty) { display: grid; gap: 16px; margin-top: 20px; }
 .search-feedback h2 { margin: 0 0 12px; font-size: 20px; }
+.search-timings { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .search-results { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
-.search-result-meta { margin: 0 0 16px; color: #53676d; overflow-wrap: anywhere; }
+.search-result-meta { margin: 0 0 8px; color: #53676d; overflow-wrap: anywhere; }
+.search-result-meta:last-of-type { margin-bottom: 16px; }

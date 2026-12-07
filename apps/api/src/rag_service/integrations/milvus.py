@@ -1,4 +1,4 @@
-from pymilvus import AsyncMilvusClient, DataType, Function, FunctionType, MilvusClient
+from pymilvus import AnnSearchRequest, AsyncMilvusClient, DataType, Function, FunctionType, MilvusClient, RRFRanker
 from pymilvus.exceptions import DataNotMatchException, DataTypeNotMatchException, MilvusException, ParamError
 
 from rag_service.integrations.errors import UpstreamError
@@ -66,6 +66,9 @@ class MilvusIndex:
         self.collection = settings.milvus_collection
         self.timeout = settings.upstream_timeout_seconds
         self.options = connection_options(settings)
+        self.dense_top_k = settings.retrieval_dense_top_k
+        self.bm25_top_k = settings.retrieval_bm25_top_k
+        self.fusion_top_k = settings.retrieval_fusion_top_k
         self._client: AsyncMilvusClient | None = None
 
     @property
@@ -102,17 +105,23 @@ class MilvusIndex:
         if len(rows) != 1 or rows[0].get(ID_FIELD) != knowledge_id:
             raise UpstreamError("Milvus 索引尚未达到可查询状态。", retryable=True)
 
-    async def search_dense(self, vector: list[float], limit: int) -> list[int]:
+    async def hybrid_search(self, vector: list[float], query: str, category: str | None) -> list[int]:
+        filters = {}
+        if category is not None:
+            filters = {"expr": f"{CATEGORY_FIELD} == {{category}}", "expr_params": {"category": category}}
+        searches = [
+            AnnSearchRequest([vector], DENSE_FIELD, {"metric_type": DENSE_METRIC}, self.dense_top_k, **filters),
+            AnnSearchRequest([query], SPARSE_FIELD, {"metric_type": SPARSE_METRIC}, self.bm25_top_k, **filters),
+        ]
         try:
-            results = await self.client.search(
+            results = await self.client.hybrid_search(
                 self.collection,
-                data=[vector],
-                anns_field=DENSE_FIELD,
-                search_params={"metric_type": DENSE_METRIC},
-                limit=limit,
+                reqs=searches,
+                ranker=RRFRanker(),
+                limit=self.fusion_top_k,
                 consistency_level="Strong",
                 timeout=self.timeout,
             )
         except MilvusException as error:
-            raise UpstreamError("Milvus 稠密召回失败。", retryable=True) from error
+            raise UpstreamError("Milvus 混合召回失败。", retryable=True) from error
         return [hit[ID_FIELD] for hit in results[0]] if results else []

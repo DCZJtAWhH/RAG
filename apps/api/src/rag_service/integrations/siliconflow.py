@@ -1,4 +1,5 @@
 from math import isfinite
+from typing import NamedTuple
 
 import httpx
 
@@ -7,6 +8,12 @@ from rag_service.settings import Settings
 
 EMBEDDING_MODEL = "BAAI/bge-m3"
 EMBEDDING_DIMENSIONS = 1024
+RERANK_MODEL = "BAAI/bge-reranker-v2-m3"
+
+
+class RerankHit(NamedTuple):
+    index: int
+    score: float
 
 
 class SiliconFlow:
@@ -27,6 +34,29 @@ class SiliconFlow:
         except (KeyError, IndexError, TypeError, ValueError, OverflowError) as error:
             raise UpstreamError("硅基流动未返回有效的 1024 维向量。", retryable=False) from error
         return vector
+
+    async def rerank(self, query: str, documents: list[str], top_n: int) -> list[RerankHit]:
+        data = await self.post(
+            "/rerank", {"model": RERANK_MODEL, "query": query, "documents": documents, "top_n": top_n}
+        )
+        hits = []
+        seen = set()
+        try:
+            results = data["results"]
+            if not isinstance(results, list) or len(results) != top_n:
+                raise ValueError
+            for result in results:
+                index = result["index"]
+                score = result["relevance_score"]
+                if type(index) is not int or not 0 <= index < len(documents) or index in seen:
+                    raise ValueError
+                if type(score) not in (int, float) or not isfinite(score):
+                    raise ValueError
+                hits.append(RerankHit(index, score))
+                seen.add(index)
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise UpstreamError("硅基流动未返回有效的精排结果。", retryable=True) from error
+        return sorted(hits, key=lambda hit: hit.score, reverse=True)
 
     async def post(self, path: str, body: dict) -> dict:
         if self.api_key is None or not self.api_key.get_secret_value().strip():

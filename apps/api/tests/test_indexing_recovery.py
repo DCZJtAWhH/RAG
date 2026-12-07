@@ -32,11 +32,18 @@ def model_server():
 
     class Embeddings(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
-            if self.path != "/v1/embeddings":
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/v1/embeddings":
+                response = responses.popleft() if responses else (200, {"data": [{"embedding": [1.0] * 1024}]})
+            elif self.path == "/v1/rerank":
+                if request["query"] == "精排服务故障":
+                    response = (503, {"error": "test: rerank unavailable"})
+                else:
+                    results = [{"index": index, "relevance_score": -0.25} for index in range(request["top_n"])]
+                    response = (200, {"results": results})
+            else:
                 self.send_error(404)
                 return
-            response = responses.popleft() if responses else (200, {"data": [{"embedding": [1.0] * 1024}]})
             status, payload, *gates = response
             if gates:
                 assert gates[0].wait(timeout=10)
@@ -402,3 +409,35 @@ def test_hidden_partial_index_is_recovered_with_one_milvus_row(recovery_collecti
         visible = client.post("/api/v1/retrieval/search", json=query)
         assert visible.status_code == 200
         assert [entry["knowledge_id"] for entry in visible.json()["results"]] == [knowledge_id]
+        assert visible.json()["results"][0]["rerank_score"] == -0.25
+
+
+def test_retrieval_reports_the_failed_stage_instead_of_empty_results(recovery_collection, model_server):
+    settings, milvus = recovery_collection
+    _, responses = model_server
+    with TestClient(create_app(settings)) as client:
+        knowledge_id = save_knowledge(client)
+        asyncio.run(run_worker(settings, once=True))
+        assert listed_knowledge(client, knowledge_id)["status"] == "indexed"
+
+        responses.append((429, {"error": "test: embedding rate limited"}))
+        embedding = client.post("/api/v1/retrieval/search", json={"query": "怎么打开键盘灯"})
+        assert embedding.status_code == 502
+        assert embedding.json()["detail"]["stage"] == "embedding"
+
+        rerank = client.post("/api/v1/retrieval/search", json={"query": "精排服务故障"})
+        assert rerank.status_code == 502
+        assert rerank.json()["detail"]["stage"] == "rerank"
+
+        asyncio.run(execute_fixture_sql(settings.database_url, "ALTER TABLE knowledge_chunks RENAME TO unavailable"))
+        try:
+            postgres = client.post("/api/v1/retrieval/search", json={"query": "怎么打开键盘灯"})
+            assert postgres.status_code == 503
+            assert postgres.json()["detail"]["stage"] == "postgres"
+        finally:
+            asyncio.run(execute_fixture_sql(settings.database_url, "ALTER TABLE unavailable RENAME TO knowledge_chunks"))
+
+        milvus.drop_collection(settings.milvus_collection, timeout=10)
+        recall = client.post("/api/v1/retrieval/search", json={"query": "怎么打开键盘灯"})
+        assert recall.status_code == 502
+        assert recall.json()["detail"]["stage"] == "recall"

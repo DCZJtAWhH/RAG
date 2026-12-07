@@ -68,12 +68,30 @@ export async function retryKnowledge(id: number): Promise<KnowledgeRecord> {
 
 export interface SearchResult extends KnowledgeInput {
   knowledge_id: number;
+  fusion_rank: number;
+  rerank_score: number;
 }
 
-export async function searchKnowledge(query: string): Promise<{ results: SearchResult[] }> {
+export interface SearchInput {
+  query: string;
+  category?: string;
+}
+
+export interface SearchDebug {
+  top_k: { dense: number; bm25: number; fusion: number; rerank: number };
+  candidate_counts: { fused: number; indexed: number; returned: number };
+  timings_ms: { embedding: number; recall: number; postgres: number; rerank: number; total: number };
+}
+
+export interface SearchResponse {
+  results: SearchResult[];
+  debug: SearchDebug;
+}
+
+export async function searchKnowledge({ query, category }: SearchInput): Promise<SearchResponse> {
   return request("/retrieval/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({ query, category: category?.trim() || undefined }),
   });
 }
