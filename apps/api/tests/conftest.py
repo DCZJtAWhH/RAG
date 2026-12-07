@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def test_database_url():
     configured_url = os.environ.get("RAG_TEST_DATABASE_URL")
     if not configured_url:

@@ -5,11 +5,13 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { KnowledgeForm } from "./KnowledgeForm";
 import { KnowledgeList } from "./KnowledgeList";
+import { RetrievalDebug } from "./RetrievalDebug";
 import "./styles.css";
 
 const pages = [
   { id: "knowledge", label: "知识录入", component: KnowledgeForm },
   { id: "status", label: "建库状态", component: KnowledgeList },
+  { id: "retrieval", label: "检索调试", component: RetrievalDebug },
 ];
 
 function activePage() {

@@ -30,6 +30,7 @@ class KnowledgeRecord(BaseModel):
     questions: list[str]
     answer: str
     updated_at: datetime
+    indexed_at: datetime | None
 
 
 class KnowledgePage(BaseModel):

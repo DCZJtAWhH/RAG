@@ -60,3 +60,15 @@ export async function listKnowledge(
   if (status) params.set("status", status);
   return request(`/knowledge?${params}`, { signal });
 }
+
+export interface SearchResult extends KnowledgeInput {
+  knowledge_id: number;
+}
+
+export async function searchKnowledge(query: string): Promise<{ results: SearchResult[] }> {
+  return request("/retrieval/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+}

@@ -1,13 +1,17 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from rag_service.integrations.milvus import MilvusIndex
+from rag_service.integrations.siliconflow import SiliconFlow
 from rag_service.knowledge import router as knowledge_router
+from rag_service.retrieval import router as retrieval_router
 from rag_service.settings import Settings
 
 
@@ -38,16 +42,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         config = settings if settings is not None else Settings()
         engine = create_async_engine(config.database_url, pool_pre_ping=True)
+        index = MilvusIndex(config)
         try:
             async with engine.connect() as connection:
                 await connection.execute(text("SELECT 1"))
             application.state.settings = config
             application.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
-            yield
+            application.state.index = index
+            async with httpx.AsyncClient() as http:
+                application.state.models = SiliconFlow(http, config)
+                yield
         finally:
-            await engine.dispose()
+            try:
+                await index.close()
+            finally:
+                await engine.dispose()
 
     application = FastAPI(title="RAG 知识库", lifespan=lifespan)
     application.add_exception_handler(RequestValidationError, invalid_request)
     application.include_router(knowledge_router)
+    application.include_router(retrieval_router)
     return application

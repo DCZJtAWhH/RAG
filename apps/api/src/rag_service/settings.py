@@ -1,4 +1,4 @@
-from pydantic import Field, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -13,10 +13,27 @@ class Settings(BaseSettings):
     )
 
     database_url: str
+    milvus_uri: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:19530")
+    milvus_db_name: str = Field(default="default", min_length=1)
+    milvus_token: SecretStr | None = None
+    milvus_collection: str = Field(default="knowledge_chunks", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,254}$")
+    siliconflow_base_url: AnyHttpUrl = AnyHttpUrl("https://api.siliconflow.cn/v1")
+    siliconflow_api_key: SecretStr | None = None
+    upstream_timeout_seconds: float = Field(default=10, gt=0, allow_inf_nan=False)
+    worker_attempt_timeout_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
+    worker_lease_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
+    worker_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)
+    retrieval_dense_top_k: int = Field(default=50, ge=1, le=16_384)
     knowledge_category_max_bytes: int = Field(default=256, ge=1, le=MILVUS_VARCHAR_MAX_BYTES)
     knowledge_question_max_bytes: int = Field(default=2_000, ge=1, le=BGE_M3_TEXT_MAX_BYTES)
     knowledge_answer_max_bytes: int = Field(default=6_000, ge=1, le=BGE_M3_TEXT_MAX_BYTES)
     knowledge_text_max_bytes: int = Field(default=BGE_M3_TEXT_MAX_BYTES, ge=15, le=BGE_M3_TEXT_MAX_BYTES)
+
+    @model_validator(mode="after")
+    def validate_worker_budget(self) -> "Settings":
+        if self.worker_attempt_timeout_seconds >= self.worker_lease_seconds:
+            raise ValueError("WORKER_ATTEMPT_TIMEOUT_SECONDS must be shorter than WORKER_LEASE_SECONDS")
+        return self
 
     @field_validator("database_url")
     @classmethod

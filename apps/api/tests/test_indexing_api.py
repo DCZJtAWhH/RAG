@@ -1,0 +1,76 @@
+import asyncio
+import os
+from contextlib import closing
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rag_service.app import create_app
+from rag_service.settings import Settings
+
+
+def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_url):
+    milvus_uri = os.environ.get("RAG_TEST_MILVUS_URI")
+    model_url = os.environ.get("RAG_TEST_SILICONFLOW_BASE_URL")
+    if not milvus_uri or not model_url:
+        pytest.skip("Milvus and an embedding service are required for indexing integration")
+
+    from pymilvus import MilvusClient
+
+    from rag_service.integrations.milvus import initialize_collection
+    from rag_service.worker import run_worker
+
+    settings = Settings(
+        database_url=test_database_url,
+        milvus_uri=milvus_uri,
+        milvus_collection=f"rag_test_{uuid4().hex}",
+        siliconflow_base_url=model_url,
+        siliconflow_api_key=os.environ.get("RAG_TEST_SILICONFLOW_API_KEY", "rag-test"),
+    )
+    with closing(MilvusClient(uri=milvus_uri)) as milvus:
+        try:
+            initialize_collection(settings)
+            with TestClient(create_app(settings)) as client:
+                payload = {
+                    "category": "设备支持",
+                    "questions": ["如何打开 X1 Carbon Gen 12 键盘背光？", "键盘灯怎么开？"],
+                    "answer": "按 Fn 和空格键。",
+                }
+                saved = client.post("/api/v1/knowledge", json=payload)
+                assert saved.status_code == 201
+                knowledge_id = saved.json()["id"]
+                assert saved.json()["status"] == "pending"
+
+                query = {"query": "X1 Carbon Gen 12 键盘灯怎么开"}
+                before = client.post("/api/v1/retrieval/search", json=query)
+                assert before.status_code == 200
+                assert before.json()["results"] == []
+
+                asyncio.run(run_worker(settings, once=True))
+
+                indexed = client.get("/api/v1/knowledge?status=indexed").json()["items"]
+                (record,) = indexed
+                assert record["id"] == knowledge_id
+                assert record["indexed_at"]
+
+                search = client.post("/api/v1/retrieval/search", json=query)
+                assert search.status_code == 200
+                (hit,) = search.json()["results"]
+                expected = {"knowledge_id": knowledge_id, **payload}
+                assert {key: hit[key] for key in expected} == expected
+
+                stored = milvus.get(
+                    settings.milvus_collection,
+                    ids=[knowledge_id],
+                    output_fields=["category", "text", "dense"],
+                    consistency_level="Strong",
+                    timeout=10,
+                )
+                assert len(stored) == 1
+                assert stored[0]["category"] == payload["category"]
+                assert stored[0]["text"] == "问：如何打开 X1 Carbon Gen 12 键盘背光？\n问：键盘灯怎么开？\n答：按 Fn 和空格键。"
+                assert len(stored[0]["dense"]) == 1024
+        finally:
+            if milvus.has_collection(settings.milvus_collection, timeout=10):
+                milvus.drop_collection(settings.milvus_collection, timeout=10)
