@@ -58,12 +58,16 @@ class SiliconFlow:
             raise UpstreamError("硅基流动未返回有效的精排结果。", retryable=True) from error
         return sorted(hits, key=lambda hit: hit.score, reverse=True)
 
-    async def post(self, path: str, body: dict) -> dict:
+    async def check_connection(self) -> None:
+        await self._request("GET", "/models")
+
+    async def _request(self, method: str, path: str, body: dict | None = None) -> httpx.Response:
         if self.api_key is None or not self.api_key.get_secret_value().strip():
             raise UpstreamError("缺少硅基流动 API 密钥。", retryable=False)
 
         try:
-            response = await self.client.post(
+            response = await self.client.request(
+                method,
                 f"{self.base_url}{path}",
                 json=body,
                 headers={"Authorization": f"Bearer {self.api_key.get_secret_value()}"},
@@ -80,7 +84,10 @@ class SiliconFlow:
             ) from error
         except httpx.RequestError as error:
             raise UpstreamError("无法连接硅基流动。", retryable=True) from error
+        return response
 
+    async def post(self, path: str, body: dict) -> dict:
+        response = await self._request("POST", path, body)
         try:
             data = response.json()
         except ValueError as error:

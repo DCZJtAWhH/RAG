@@ -2,10 +2,10 @@ import asyncio
 import logging
 from datetime import timedelta
 
-import httpx
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from rag_service.backend import connect_backend
 from rag_service.indexing import claim, finish
 from rag_service.integrations.errors import UpstreamError
 from rag_service.integrations.milvus import MilvusIndex
@@ -52,29 +52,17 @@ async def index_one(
 
 
 async def run_worker(settings: Settings, *, once: bool = False) -> None:
-    if settings.siliconflow_api_key is None or not settings.siliconflow_api_key.get_secret_value().strip():
-        raise ValueError("SILICONFLOW_API_KEY is required to run the Worker")
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    index = MilvusIndex(settings)
-    try:
-        async with httpx.AsyncClient() as http:
-            models = SiliconFlow(http, settings)
-            if once:
-                await index_one(sessions, models, index, settings)
-                return
-            while True:
-                try:
-                    if await index_one(sessions, models, index, settings):
-                        continue
-                except SQLAlchemyError as error:
-                    logger.warning("PostgreSQL indexing operation failed (%s)", type(error).__name__)
-                await asyncio.sleep(settings.worker_poll_seconds)
-    finally:
-        try:
-            await index.close()
-        finally:
-            await engine.dispose()
+    async with connect_backend(settings) as (sessions, index, models):
+        if once:
+            await index_one(sessions, models, index, settings)
+            return
+        while True:
+            try:
+                if await index_one(sessions, models, index, settings):
+                    continue
+            except SQLAlchemyError as error:
+                logger.warning("PostgreSQL indexing operation failed (%s)", type(error).__name__)
+            await asyncio.sleep(settings.worker_poll_seconds)
 
 
 def main() -> None:

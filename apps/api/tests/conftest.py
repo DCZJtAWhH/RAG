@@ -1,6 +1,11 @@
 import asyncio
+import json
 import os
+from collections import deque
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from uuid import uuid4
 
 import asyncpg
@@ -8,6 +13,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from pymilvus import MilvusClient
 from sqlalchemy.engine import make_url
 
 
@@ -40,10 +46,91 @@ def test_database_url():
 
 
 @pytest.fixture
-def knowledge_client(test_database_url):
-    from rag_service.app import create_app
+def model_server():
+    responses = deque()
+
+    class Embeddings(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/v1/models" and self.headers.get("Authorization") == "Bearer rag-test":
+                self.send_response(200)
+                self.end_headers()
+            else:
+                self.send_error(401)
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/v1/embeddings":
+                response = responses.popleft() if responses else (200, {"data": [{"embedding": [1.0] * 1024}]})
+            elif self.path == "/v1/rerank":
+                if request["query"] == "精排服务故障":
+                    response = (503, {"error": "test: rerank unavailable"})
+                else:
+                    results = [{"index": index, "relevance_score": -0.25} for index in range(request["top_n"])]
+                    response = (200, {"results": results})
+            else:
+                self.send_error(404)
+                return
+            status, payload, *gates = response
+            if gates:
+                assert gates[0].wait(timeout=10)
+            body = json.dumps(payload).encode()
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Embeddings) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/v1", responses
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture(scope="module")
+def ready_index(test_database_url):
+    from rag_service.integrations.milvus import initialize_collection
     from rag_service.settings import Settings
 
-    settings = Settings(database_url=test_database_url)
-    with TestClient(create_app(settings)) as client:
+    uri = os.environ.get("RAG_TEST_MILVUS_URI")
+    if not uri:
+        pytest.skip("RAG_TEST_MILVUS_URI is required for application startup")
+    settings = Settings(database_url=test_database_url, milvus_uri=uri, milvus_collection=f"rag_test_{uuid4().hex}")
+    with closing(MilvusClient(uri=uri)) as milvus:
+        try:
+            initialize_collection(settings)
+            yield settings
+        finally:
+            if milvus.has_collection(settings.milvus_collection, timeout=10):
+                milvus.drop_collection(settings.milvus_collection, timeout=10)
+
+
+@pytest.fixture
+def backend_settings(ready_index, model_server):
+    from rag_service.settings import Settings
+
+    url, _ = model_server
+    return Settings(
+        database_url=ready_index.database_url,
+        milvus_uri=ready_index.milvus_uri,
+        milvus_collection=ready_index.milvus_collection,
+        siliconflow_base_url=url,
+        siliconflow_api_key="rag-test",
+    )
+
+
+@pytest.fixture
+def knowledge_client(backend_settings):
+    from rag_service.app import create_app
+
+    with TestClient(create_app(backend_settings)) as client:
         yield client

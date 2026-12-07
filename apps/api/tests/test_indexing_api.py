@@ -10,11 +10,11 @@ from rag_service.app import create_app
 from rag_service.settings import Settings
 
 
-def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_url):
+def test_indexed_knowledge_is_immediately_searchable_through_api(test_database_url, model_server):
     milvus_uri = os.environ.get("RAG_TEST_MILVUS_URI")
-    model_url = os.environ.get("RAG_TEST_SILICONFLOW_BASE_URL")
-    if not milvus_uri or not model_url:
-        pytest.skip("Milvus and a model service are required for indexing and retrieval integration")
+    model_url = os.environ.get("RAG_TEST_SILICONFLOW_BASE_URL", model_server[0])
+    if not milvus_uri:
+        pytest.skip("RAG_TEST_MILVUS_URI is required for indexing and retrieval integration")
 
     from pymilvus import MilvusClient
 

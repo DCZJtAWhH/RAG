@@ -1,11 +1,8 @@
 import asyncio
-import json
 import os
-from collections import deque
 from contextlib import closing
 from datetime import datetime, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Event, Thread
+from threading import Event
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -24,50 +21,6 @@ from rag_service.integrations.milvus import MilvusIndex, initialize_collection
 from rag_service.integrations.siliconflow import SiliconFlow
 from rag_service.settings import Settings
 from rag_service.worker import index_one, run_worker
-
-
-@pytest.fixture
-def model_server():
-    responses = deque()
-
-    class Embeddings(BaseHTTPRequestHandler):
-        def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if self.path == "/v1/embeddings":
-                response = responses.popleft() if responses else (200, {"data": [{"embedding": [1.0] * 1024}]})
-            elif self.path == "/v1/rerank":
-                if request["query"] == "精排服务故障":
-                    response = (503, {"error": "test: rerank unavailable"})
-                else:
-                    results = [{"index": index, "relevance_score": -0.25} for index in range(request["top_n"])]
-                    response = (200, {"results": results})
-            else:
-                self.send_error(404)
-                return
-            status, payload, *gates = response
-            if gates:
-                assert gates[0].wait(timeout=10)
-            body = json.dumps(payload).encode()
-            try:
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-
-        def log_message(self, *_args):
-            pass
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Embeddings) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}/v1", responses
-        finally:
-            server.shutdown()
-            thread.join()
 
 
 def save_knowledge(client):
@@ -103,9 +56,9 @@ async def execute_fixture_sql(database_url, statement, *parameters):
         await connection.close()
 
 
-def test_manual_retry_requeues_only_failed_knowledge_and_keeps_its_id(test_database_url, model_server):
-    url, responses = model_server
-    settings = Settings(database_url=test_database_url, siliconflow_base_url=url, siliconflow_api_key="rag-test")
+def test_manual_retry_requeues_only_failed_knowledge_and_keeps_its_id(backend_settings, model_server):
+    settings = backend_settings
+    _, responses = model_server
     responses.append((400, {"error": "test: upstream request rejected"}))
     with TestClient(create_app(settings)) as client:
         knowledge_id = save_knowledge(client)
@@ -130,7 +83,7 @@ def test_manual_retry_requeues_only_failed_knowledge_and_keeps_its_id(test_datab
         assert client.post(retry).status_code == 409
         assert listed_knowledge(client, knowledge_id) == pending
 
-        # Resolve the fixture without requiring Milvus.
+        # Clear the pending fixture before the next test.
         responses.append((400, {}))
         asyncio.run(run_worker(settings, once=True))
         assert listed_knowledge(client, knowledge_id)["attempt_count"] == 1
@@ -138,16 +91,10 @@ def test_manual_retry_requeues_only_failed_knowledge_and_keeps_its_id(test_datab
 
 @pytest.mark.parametrize("http_status", [408, 429, 503])
 def test_transient_failure_is_retried_at_its_due_time_then_exhausts_attempts(
-    test_database_url, model_server, http_status
+    backend_settings, model_server, http_status
 ):
-    url, responses = model_server
-    settings = Settings(
-        database_url=test_database_url,
-        siliconflow_base_url=url,
-        siliconflow_api_key="rag-test",
-        worker_max_attempts=2,
-        worker_retry_delay_seconds=60,
-    )
+    _, responses = model_server
+    settings = backend_settings.model_copy(update={"worker_max_attempts": 2, "worker_retry_delay_seconds": 60})
     responses.extend([(http_status, {}), (http_status, {})])
     with TestClient(create_app(settings)) as client:
         knowledge_id = save_knowledge(client)
@@ -164,7 +111,7 @@ def test_transient_failure_is_retried_at_its_due_time_then_exhausts_attempts(
         assert listed_knowledge(client, knowledge_id) == pending
 
         asyncio.run(execute_fixture_sql(
-            test_database_url, "UPDATE knowledge_chunks SET next_retry_at = now() WHERE id = $1", knowledge_id
+            settings.database_url, "UPDATE knowledge_chunks SET next_retry_at = now() WHERE id = $1", knowledge_id
         ))
         asyncio.run(run_worker(settings, once=True))
         failed = listed_knowledge(client, knowledge_id)
@@ -176,17 +123,12 @@ def test_transient_failure_is_retried_at_its_due_time_then_exhausts_attempts(
 
 @pytest.mark.parametrize("max_attempts", [1, 2])
 def test_interrupted_worker_is_recovered_after_lease_or_fails_when_exhausted(
-    test_database_url, model_server, max_attempts
+    backend_settings, model_server, max_attempts
 ):
-    url, responses = model_server
-    settings = Settings(
-        database_url=test_database_url,
-        siliconflow_base_url=url,
-        siliconflow_api_key="rag-test",
-        worker_max_attempts=max_attempts,
-        worker_attempt_timeout_seconds=1,
-        worker_lease_seconds=1.5,
-    )
+    _, responses = model_server
+    settings = backend_settings.model_copy(update={
+        "worker_max_attempts": max_attempts, "worker_attempt_timeout_seconds": 1, "worker_lease_seconds": 1.5,
+    })
     with TestClient(create_app(settings)) as client:
         knowledge_id = save_knowledge(client)
         unblock = Event()
@@ -218,9 +160,9 @@ def test_interrupted_worker_is_recovered_after_lease_or_fails_when_exhausted(
         assert ("租约" if max_attempts == 1 else "HTTP 400") in failed["last_error"]
 
 
-def test_invalid_embedding_is_terminal(test_database_url, model_server):
-    url, responses = model_server
-    settings = Settings(database_url=test_database_url, siliconflow_base_url=url, siliconflow_api_key="rag-test")
+def test_invalid_embedding_is_terminal(backend_settings, model_server):
+    settings = backend_settings
+    _, responses = model_server
     responses.append((200, {"data": [{"embedding": [1.0]}]}))
     with TestClient(create_app(settings)) as client:
         knowledge_id = save_knowledge(client)
@@ -244,9 +186,8 @@ class PausedIndex:
         await self.resume.wait()
 
 
-def test_stale_worker_cannot_publish_indexed_for_new_claim(test_database_url, model_server):
-    url, _ = model_server
-    settings = Settings(database_url=test_database_url, siliconflow_base_url=url, siliconflow_api_key="rag-test")
+def test_stale_worker_cannot_publish_indexed_for_new_claim(backend_settings):
+    settings = backend_settings
     with TestClient(create_app(settings)) as client:
         knowledge_id = save_knowledge(client)
 
