@@ -3,6 +3,9 @@ name: Publish backend images to GHCR
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/api/**'
+      - '.github/workflows/publish-images.yml'
 
 permissions:
   contents: read
