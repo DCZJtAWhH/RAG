@@ -1,0 +1,48 @@
+name: Publish backend images to GHCR
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push API and Worker images
+        shell: bash
+        run: |
+          image_prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          for target in api worker; do
+            image="${image_prefix}-${target}"
+            docker build --file apps/api/Dockerfile \
+              --target "$target" \
+              --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              --tag "${image}:${GITHUB_SHA}" \
+              --tag "${image}:latest" \
+              apps/api
+            docker push "${image}:${GITHUB_SHA}"
+          done
+
+          for target in api worker; do
+            docker push "${image_prefix}-${target}:latest"
+          done
