@@ -51,6 +51,9 @@ services:
       - "127.0.0.1:19530:19530"
     volumes:
       - milvus-data:/var/lib/milvus
+    networks:
+      - default
+      - backend
     depends_on:
       etcd:
         condition: service_healthy
@@ -62,6 +65,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+networks:
+  backend:
+    name: rag-backend
+    external: true
 
 volumes:
   etcd-data:

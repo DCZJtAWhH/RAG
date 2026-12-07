@@ -4,7 +4,18 @@
 
 ## 准备外部服务
 
-通过独立的 Docker Compose 项目启动 PostgreSQL 和 Milvus，并将服务端口绑定到本机。由该项目提供已创建的 PostgreSQL 业务数据库及其账号，以及可用的 Milvus 数据库。验收环境使用 PostgreSQL 17、Milvus Standalone 2.6.25、Python 3.11 和 Node.js 24。
+通过独立的 Docker Compose 项目启动 PostgreSQL 和 Milvus。两个项目都需要预先创建的共享网络 `rag-backend`。在 Windows 上，从仓库根目录打开 PowerShell，设置 PostgreSQL 密码并启动服务。验收环境使用 PostgreSQL 17、Milvus Standalone 2.6.25、Python 3.11 和 Node.js 24。
+
+```powershell
+docker network inspect rag-backend *> $null
+if ($LASTEXITCODE -ne 0) { docker network create rag-backend }
+
+$env:POSTGRES_PASSWORD = 'replace_me'
+docker compose --project-directory docker/postgresql up -d --wait
+docker compose --project-directory docker/milvus up -d --wait
+```
+
+将 `replace_me` 换成实际密码。已有 PostgreSQL 实例时沿用原密码。本机通过 `127.0.0.1:5432` 连接 PostgreSQL 的 `rag` 数据库（用户 `rag_user`），通过 `http://127.0.0.1:19530` 连接 Milvus。若设置了 `POSTGRES_PORT`，使用该端口连接 PostgreSQL。
 
 安装 `uv` 后，从仓库根目录进入 `apps/api`，复制配置示例并填入实际连接信息。
 
@@ -47,19 +58,16 @@ uv run --locked python -m rag_service.init_milvus
 
 ### 启动 PostgreSQL 和 Milvus
 
-首次部署时创建共享网络。部署到已有环境时，沿用原来的 Compose 项目名和 PostgreSQL 凭据。应用网络配置后，Compose 会重建需要接入共享网络的数据库容器，请安排在维护窗口执行。
+首次部署时创建共享网络。部署到已有环境时，沿用原来的 Compose 项目名和 PostgreSQL 凭据。如果已有数据库容器尚未接入共享网络，Compose 会重建相应的容器，请安排在维护窗口执行。
 
 ```bash
 docker network inspect rag-backend >/dev/null 2>&1 || docker network create rag-backend
 
-docker compose --project-directory docker/postgresql \
-  -f docker/postgresql/docker-compose.yml -f docker/postgresql/compose.network.yml up -d --wait
-
-docker compose --project-directory docker/milvus \
-  -f docker/milvus/docker-compose.yml -f docker/milvus/compose.network.yml up -d --wait
+docker compose --project-directory docker/postgresql up -d --wait
+docker compose --project-directory docker/milvus up -d --wait
 ```
 
-启动 PostgreSQL 前，在当前 Shell 环境或 `docker/postgresql/.env` 中提供 `POSTGRES_PASSWORD`。如果原部署用了自定义项目名，在对应的 Compose 命令中继续使用原来的 `-p` 参数。后续用相同的两个 `-f` 参数管理各自的数据库项目。
+启动 PostgreSQL 前，在当前 Shell 环境或 `docker/postgresql/.env` 中提供 `POSTGRES_PASSWORD`。如果原部署用了自定义项目名，在对应的 Compose 命令中继续使用原来的 `-p` 参数。后续用对应的 `--project-directory` 参数管理各自的数据库项目。
 
 ### 构建并启动后端
 
