@@ -1,0 +1,124 @@
+:root {
+  color: #192b32;
+  background: #f2f5f4;
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  font-synthesis: none;
+  --edge: clamp(16px, 5vw, 56px);
+  --line: #dbe3e0;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; min-width: 0; }
+.skip-link {
+  position: absolute;
+  top: 12px;
+  left: var(--edge);
+  z-index: 5;
+  transform: translateY(-200%);
+  padding: 10px 16px;
+  background: #fff;
+  color: #14675f;
+}
+.skip-link:focus { transform: translateY(0); }
+
+.site-header { background: #152b31; color: #fff; }
+.header-inner {
+  max-width: 1280px;
+  padding-inline: var(--edge);
+  margin: 0 auto;
+  min-height: 70px;
+  display: flex;
+  align-items: stretch;
+  gap: clamp(18px, 5vw, 64px);
+}
+.console-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 17px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.console-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 7px;
+  background: #20564f;
+  color: #dbfff3;
+}
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+.site-header nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  color: #c5d5d9;
+  font-size: 14px;
+  text-decoration: none;
+  box-shadow: inset 0 -2px transparent;
+  transition: background-color 130ms ease, box-shadow 130ms ease;
+}
+.site-header nav a:hover, .site-header nav a[aria-current="page"] {
+  background: #203a41;
+  color: #fff;
+}
+.site-header nav a[aria-current="page"] { box-shadow: inset 0 -2px #75d9bb; }
+:focus-visible { outline: 2px solid #24977f; outline-offset: 3px; }
+
+main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 42px var(--edge) 56px;
+}
+main:focus { outline: none; }
+h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; letter-spacing: -0.02em; }
+.page-description { margin: -7px 0 24px; color: #53676d; font-size: 14px; line-height: 1.6; }
+.page-alert { margin-bottom: 16px; }
+.submission-result { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.work-panel {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.knowledge-form, .status-panel { padding: clamp(16px, 3vw, 30px); }
+.knowledge-form, .page-content:has(.knowledge-form) { max-width: 800px; }
+.questions-field {
+  min-inline-size: 0;
+  border: 0;
+  margin: 0 0 24px;
+  padding: 0;
+}
+.questions-field legend { padding: 0; margin-bottom: 8px; font-size: 14px; }
+.question-row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 10px; }
+.question-row .ant-form-item { flex: 1; margin-bottom: 0; }
+.form-actions { display: flex; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 20px; }
+.form-actions .ant-btn { min-width: 112px; }
+.list-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+.filter-control { display: flex; gap: 10px; align-items: center; }
+.filter-control .ant-select { min-width: 124px; }
+.numeric-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.question-preview, .record-detail { overflow-wrap: anywhere; }
+.question-preview small { display: block; color: #53676d; margin-top: 2px; }
+.record-detail { display: grid; grid-template-columns: max-content 1fr; gap: 12px 20px; margin: 0; }
+.record-detail dt { font-weight: 600; }
+.record-detail dd { margin: 0; }
+.record-detail ol { margin: 0; padding-inline-start: 20px; }
+.record-answer { white-space: pre-wrap; }
+
+@media (max-width: 620px) {
+  .header-inner { flex-direction: column; gap: 6px; padding-top: 12px; }
+  .site-header nav { gap: 4px; }
+  .site-header nav a { padding-inline: 10px; }
+  main { padding-top: 28px; }
+  .form-actions .ant-btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
+}
