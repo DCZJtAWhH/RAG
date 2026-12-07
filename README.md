@@ -41,6 +41,53 @@ uv run --locked python -m rag_service.init_milvus
 
 用 `Ctrl+C` 停止对应的 RAG 组件，重新执行该组件的启动命令即可重启。PostgreSQL 和 Milvus 继续由各自的 Compose 项目运行。
 
+## Debian 12 容器部署
+
+在安装了 Docker Engine 和 Compose 插件的服务器上，从仓库根目录执行以下命令。外部网络 `rag-backend` 连接 API、Worker、PostgreSQL 和 Milvus 的 `standalone` 服务。etcd 和 MinIO 使用 Milvus 项目的默认网络。
+
+### 启动 PostgreSQL 和 Milvus
+
+首次部署时创建共享网络。部署到已有环境时，沿用原来的 Compose 项目名和 PostgreSQL 凭据。应用网络配置后，Compose 会重建需要接入共享网络的数据库容器，请安排在维护窗口执行。
+
+```bash
+docker network inspect rag-backend >/dev/null 2>&1 || docker network create rag-backend
+
+docker compose --project-directory docker/postgresql \
+  -f docker/postgresql/docker-compose.yml -f docker/postgresql/compose.network.yml up -d --wait
+
+docker compose --project-directory docker/milvus \
+  -f docker/milvus/docker-compose.yml -f docker/milvus/compose.network.yml up -d --wait
+```
+
+启动 PostgreSQL 前，在当前 Shell 环境或 `docker/postgresql/.env` 中提供 `POSTGRES_PASSWORD`。如果原部署用了自定义项目名，在对应的 Compose 命令中继续使用原来的 `-p` 参数。后续用相同的两个 `-f` 参数管理各自的数据库项目。
+
+### 构建并启动后端
+
+首次部署时创建后端配置，随后填入有效的 `DATABASE_URL` 和 `SILICONFLOW_API_KEY`。PostgreSQL 和 Milvus 的容器地址分别是 `postgres:5432` 和 `http://standalone:19530`。若数据库密码含有 URL 保留字符，在连接 URL 中对密码做百分号编码。其他应用配置可参考 [Python 配置示例](apps/api/.env.example)。
+
+```bash
+test -e docker/backend/.env || install -m 600 docker/backend/.env.example docker/backend/.env
+```
+
+填好配置后，构建两个镜像。用 API 镜像启动两个一次性容器，依次执行 PostgreSQL 迁移、Milvus 初始化，再启动常驻服务。更新后端版本时也按同一顺序执行。
+
+```bash
+export RAG_IMAGE_TAG="$(git rev-parse --short HEAD)"
+
+docker compose -f docker/backend/docker-compose.yml build &&
+  docker compose -f docker/backend/docker-compose.yml run --rm api alembic upgrade head &&
+  docker compose -f docker/backend/docker-compose.yml run --rm api python -m rag_service.init_milvus &&
+  docker compose -f docker/backend/docker-compose.yml up -d --no-build
+```
+
+API 发布到宿主机的 `127.0.0.1:8000`，供同机管理台或反向代理访问。Worker 在后台消费建库任务。两个容器都使用 `unless-stopped` 重启策略。
+
+```bash
+curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/docs -o /dev/null
+docker compose -f docker/backend/docker-compose.yml ps
+docker compose -f docker/backend/docker-compose.yml logs --tail 100 api worker
+```
+
 ## 验收
 
 在管理台录入问答并记录返回的知识 ID。在状态页手动刷新，确认记录变为「已建库」，然后在检索调试页用相关问法查询同一 ID。失败记录可以在状态页查看原因，执行「重试」后仍用原 ID 跟踪。也可通过公开 API 查看分页状态和检索诊断。

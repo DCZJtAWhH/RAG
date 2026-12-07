@@ -1,0 +1,10 @@
+services:
+  standalone:
+    networks:
+      - default
+      - backend
+
+networks:
+  backend:
+    name: rag-backend
+    external: true

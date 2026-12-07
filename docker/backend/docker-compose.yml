@@ -1,0 +1,31 @@
+name: rag-backend
+
+services:
+  api:
+    image: rag-api:${RAG_IMAGE_TAG:-local}
+    build:
+      context: ../../apps/api
+      target: api
+    env_file: .env
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - backend
+
+  worker:
+    image: rag-worker:${RAG_IMAGE_TAG:-local}
+    build:
+      context: ../../apps/api
+      target: worker
+    env_file: .env
+    init: true
+    restart: unless-stopped
+    networks:
+      - backend
+
+networks:
+  backend:
+    name: rag-backend
+    external: true
