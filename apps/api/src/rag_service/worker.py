@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import timedelta
 
 import httpx
 from sqlalchemy.exc import SQLAlchemyError
@@ -21,26 +22,32 @@ async def index_one(
     index: MilvusIndex,
     settings: Settings,
 ) -> bool:
-    record = await claim(sessions, settings.worker_lease_seconds)
+    record = await claim(sessions, settings.worker_lease_seconds, settings.worker_max_attempts)
     if record is None:
         return False
     assert record.claim_token is not None
 
-    error_message = None
+    failure = None
     try:
         async with asyncio.timeout(settings.worker_attempt_timeout_seconds):
             text = format_retrieval_text(record.questions, record.answer)
             vector = await models.embed(text)
             await index.upsert(record.id, record.category, text, vector)
     except UpstreamError as error:
-        error_message = str(error)
+        failure = error
     except TimeoutError:
-        error_message = "建库调用超时。"
+        failure = UpstreamError("建库调用超时。", retryable=True)
 
-    if not await finish(sessions, record.id, record.claim_token, error_message):
+    retry_delay = None
+    if failure and failure.retryable and record.attempt_count < settings.worker_max_attempts:
+        retry_delay = timedelta(seconds=settings.worker_retry_delay_seconds)
+
+    if not await finish(
+        sessions, record.id, record.claim_token, error=str(failure) if failure else None, retry_delay=retry_delay
+    ):
         logger.warning("Lease lost while indexing knowledge %s", record.id)
-    elif error_message:
-        logger.warning("Indexing knowledge %s failed: %s", record.id, error_message)
+    elif failure:
+        logger.warning("Indexing attempt %s for knowledge %s failed: %s", record.attempt_count, record.id, failure)
     return True
 
 

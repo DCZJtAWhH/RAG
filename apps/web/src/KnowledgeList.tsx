@@ -2,7 +2,7 @@ import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Select, Table } from "antd";
 import type { TableColumnsType } from "antd";
 import { useEffect, useState } from "react";
-import { ApiError, listKnowledge } from "./api";
+import { ApiError, listKnowledge, retryKnowledge } from "./api";
 import type { KnowledgePage, KnowledgeRecord, KnowledgeStatus } from "./api";
 import { KnowledgeStatusTag, statusLabels } from "./KnowledgeStatusTag";
 
@@ -12,14 +12,7 @@ const statusOptions = [
 ];
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
-const columns: TableColumnsType<KnowledgeRecord> = [
-  { title: "知识 ID", dataIndex: "id", width: 100, className: "numeric-cell" },
-  {
-    title: "建库状态",
-    dataIndex: "status",
-    width: 130,
-    render: (status: KnowledgeStatus) => <KnowledgeStatusTag status={status} />,
-  },
+const detailColumns: TableColumnsType<KnowledgeRecord> = [
   { title: "分类", dataIndex: "category", width: 155 },
   {
     title: "问法",
@@ -40,6 +33,8 @@ const columns: TableColumnsType<KnowledgeRecord> = [
   },
 ];
 
+type RetryFeedback = { record: KnowledgeRecord } | { error: string };
+
 export function KnowledgeList() {
   const [status, setStatus] = useState<KnowledgeStatus | "">("");
   const [page, setPage] = useState(1);
@@ -48,6 +43,8 @@ export function KnowledgeList() {
   const [data, setData] = useState<KnowledgePage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [retryingId, setRetryingId] = useState<number | null>(null);
+  const [retryFeedback, setRetryFeedback] = useState<RetryFeedback | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,6 +71,51 @@ export function KnowledgeList() {
     return () => controller.abort();
   }, [page, pageSize, refresh, status]);
 
+  async function handleRetry(id: number) {
+    setRetryingId(id);
+    setRetryFeedback(null);
+    try {
+      setRetryFeedback({ record: await retryKnowledge(id) });
+    } catch (failure) {
+      const reason = failure instanceof ApiError ? failure.message : "无法提交重试，请稍后再试。";
+      setRetryFeedback({ error: `知识 ${id} · ${reason}` });
+    } finally {
+      setRetryingId(null);
+      setRefresh((value) => value + 1);
+    }
+  }
+
+  const columns: TableColumnsType<KnowledgeRecord> = [
+    { title: "知识 ID", dataIndex: "id", width: 100, className: "numeric-cell" },
+    {
+      title: "建库状态",
+      width: 210,
+      render: (_, record) => (
+        <div className="record-status">
+          <KnowledgeStatusTag status={record.status} />
+          {record.status === "failed" && (
+            <>
+              {record.last_error && <small>{record.last_error}</small>}
+              <Button
+                size="small"
+                aria-label={`重试建库 · 知识 ${record.id}`}
+                loading={retryingId === record.id}
+                disabled={loading || (retryingId !== null && retryingId !== record.id)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void handleRetry(record.id);
+                }}
+              >
+                重试建库
+              </Button>
+            </>
+          )}
+        </div>
+      ),
+    },
+    ...detailColumns,
+  ];
+
   return (
     <div className="page-content">
       <h1>建库状态</h1>
@@ -96,12 +138,22 @@ export function KnowledgeList() {
           </Button>
         </div>
         {error && <Alert className="page-alert" type="error" title={error} showIcon />}
+        {retryFeedback && (
+          "record" in retryFeedback ? (
+            <Alert className="page-alert" type="success" showIcon title={
+              <span className="submission-result">
+                知识 {retryFeedback.record.id} 已重新排队
+                <KnowledgeStatusTag status={retryFeedback.record.status} />
+              </span>
+            } />
+          ) : <Alert className="page-alert" type="error" title={retryFeedback.error} showIcon />
+        )}
         <Table<KnowledgeRecord>
           columns={columns}
           dataSource={data?.items ?? []}
           rowKey="id"
           loading={loading}
-          scroll={{ x: 740 }}
+          scroll={{ x: 820 }}
           locale={{ emptyText: loading ? "正在加载记录…" : <Empty description="暂无符合条件的知识" /> }}
           expandable={{
             expandRowByClick: true,

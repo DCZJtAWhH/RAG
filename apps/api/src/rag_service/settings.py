@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     worker_attempt_timeout_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
     worker_lease_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
     worker_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)
+    worker_max_attempts: int = Field(default=3, ge=1)
+    worker_retry_delay_seconds: float = Field(default=5, gt=0, allow_inf_nan=False)
     retrieval_dense_top_k: int = Field(default=50, ge=1, le=16_384)
     knowledge_category_max_bytes: int = Field(default=256, ge=1, le=MILVUS_VARCHAR_MAX_BYTES)
     knowledge_question_max_bytes: int = Field(default=2_000, ge=1, le=BGE_M3_TEXT_MAX_BYTES)

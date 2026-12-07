@@ -9,6 +9,7 @@ export interface KnowledgeInput {
 export interface KnowledgeRecord extends KnowledgeInput {
   id: number;
   status: KnowledgeStatus;
+  last_error: string | null;
   updated_at: string;
 }
 
@@ -59,6 +60,10 @@ export async function listKnowledge(
   const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   if (status) params.set("status", status);
   return request(`/knowledge?${params}`, { signal });
+}
+
+export async function retryKnowledge(id: number): Promise<KnowledgeRecord> {
+  return request(`/knowledge/${id}/retry`, { method: "POST" });
 }
 
 export interface SearchResult extends KnowledgeInput {

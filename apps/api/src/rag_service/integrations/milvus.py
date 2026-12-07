@@ -1,5 +1,5 @@
 from pymilvus import AsyncMilvusClient, DataType, Function, FunctionType, MilvusClient
-from pymilvus.exceptions import MilvusException
+from pymilvus.exceptions import DataNotMatchException, DataTypeNotMatchException, MilvusException, ParamError
 
 from rag_service.integrations.errors import UpstreamError
 from rag_service.integrations.siliconflow import EMBEDDING_DIMENSIONS
@@ -12,6 +12,7 @@ DENSE_FIELD = "dense"
 SPARSE_FIELD = "sparse"
 DENSE_METRIC = "COSINE"
 SPARSE_METRIC = "BM25"
+MILVUS_PARAMETER_ERROR_CODES = {1100, 1101, 1102}
 
 
 def connection_options(settings: Settings) -> dict:
@@ -92,6 +93,10 @@ class MilvusIndex:
                 timeout=self.timeout,
             )
         except MilvusException as error:
+            if isinstance(error, (ParamError, DataNotMatchException, DataTypeNotMatchException)) or (
+                error.code in MILVUS_PARAMETER_ERROR_CODES
+            ):
+                raise UpstreamError("Milvus 拒绝了索引写入参数。", retryable=False) from error
             raise UpstreamError("Milvus 索引写入或可见性检查失败。", retryable=True) from error
 
         if len(rows) != 1 or rows[0].get(ID_FIELD) != knowledge_id:

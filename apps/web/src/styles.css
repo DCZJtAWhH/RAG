@@ -106,6 +106,8 @@ h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; lett
 .numeric-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .question-preview, .record-detail { overflow-wrap: anywhere; }
 .question-preview small { display: block; color: #53676d; margin-top: 2px; }
+.record-status { display: grid; justify-items: start; gap: 6px; overflow-wrap: anywhere; }
+.record-status small { color: #53676d; }
 .record-detail { display: grid; grid-template-columns: max-content 1fr; gap: 12px 20px; margin: 0; }
 .record-detail dt { font-weight: 600; }
 .record-detail dd { margin: 0; }

@@ -2,9 +2,9 @@ from datetime import datetime
 from typing import Annotated
 from unicodedata import normalize
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from rag_service.db.models import KnowledgeChunk, KnowledgeStatus
 from rag_service.dependencies import AppSettings, DatabaseSession
@@ -29,6 +29,9 @@ class KnowledgeRecord(BaseModel):
     category: str
     questions: list[str]
     answer: str
+    attempt_count: int
+    last_error: str | None
+    next_retry_at: datetime | None
     updated_at: datetime
     indexed_at: datetime | None
 
@@ -79,6 +82,34 @@ async def create_knowledge(
     validate_knowledge_text(knowledge, settings)
     record = KnowledgeChunk(**knowledge.model_dump())
     session.add(record)
+    await session.commit()
+    return KnowledgeRecord.model_validate(record)
+
+
+@router.post("/{knowledge_id}/retry", response_model=KnowledgeRecord)
+async def retry_knowledge(
+    knowledge_id: Annotated[int, Path(ge=1, le=2**63 - 1)], session: DatabaseSession
+) -> KnowledgeRecord:
+    now = func.now()
+    record = await session.scalar(
+        update(KnowledgeChunk)
+        .where(KnowledgeChunk.id == knowledge_id, KnowledgeChunk.status == KnowledgeStatus.FAILED)
+        .values(
+            status=KnowledgeStatus.PENDING,
+            attempt_count=0,
+            last_error=None,
+            next_retry_at=now,
+            claim_token=None,
+            lease_expires_at=None,
+            indexed_at=None,
+            updated_at=now,
+        )
+        .returning(KnowledgeChunk)
+    )
+    if record is None:
+        if await session.get(KnowledgeChunk, knowledge_id) is None:
+            raise HTTPException(status_code=404, detail="未找到这条知识。")
+        raise HTTPException(status_code=409, detail="仅建库失败的知识可以重试。")
     await session.commit()
     return KnowledgeRecord.model_validate(record)
 
