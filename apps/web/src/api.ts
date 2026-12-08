@@ -25,6 +25,21 @@ export interface FieldError {
   msg: string;
 }
 
+export interface KnowledgeImportRow {
+  line: number;
+  knowledge: KnowledgeInput;
+  errors: FieldError[];
+}
+
+export interface KnowledgeImportPreview {
+  import_id: string;
+  rows: KnowledgeImportRow[];
+}
+
+export interface KnowledgeImportResult {
+  imported_count: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -52,6 +67,30 @@ export async function createKnowledge(input: KnowledgeInput): Promise<KnowledgeR
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
+  });
+}
+
+export function previewKnowledgeImport(file: File): Promise<KnowledgeImportPreview> {
+  return request("/knowledge/import/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-ndjson" },
+    body: file,
+  });
+}
+
+export function validateKnowledgeDraft(knowledge: KnowledgeInput): Promise<KnowledgeInput> {
+  return request("/knowledge/import/validate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(knowledge),
+  });
+}
+
+export function importKnowledge(importId: string, items: KnowledgeInput[]): Promise<KnowledgeImportResult> {
+  return request("/knowledge/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-ndjson", "Idempotency-Key": importId },
+    body: items.map((item) => JSON.stringify(item)).join("\n"),
   });
 }
 

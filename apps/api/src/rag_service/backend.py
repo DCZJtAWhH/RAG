@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from rag_service.db.evaluation import EvaluationRun
-from rag_service.db.models import KnowledgeChunk
+from rag_service.db.models import KnowledgeChunk, KnowledgeImport
 from rag_service.integrations.errors import UpstreamError
 from rag_service.integrations.milvus import MilvusIndex
 from rag_service.integrations.siliconflow import SiliconFlow
@@ -33,6 +33,7 @@ async def connect_backend(settings: Settings) -> AsyncIterator[Backend]:
         try:
             async with asyncio.timeout(settings.upstream_timeout_seconds), engine.connect() as connection:
                 await connection.execute(select(KnowledgeChunk).limit(0))
+                await connection.execute(select(KnowledgeImport).limit(0))
                 if settings.evaluation_enabled:
                     await connection.execute(select(EvaluationRun).limit(0))
         except (SQLAlchemyError, OSError):
