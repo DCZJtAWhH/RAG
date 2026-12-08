@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)
     worker_max_attempts: int = Field(default=3, ge=1)
     worker_retry_delay_seconds: float = Field(default=5, gt=0, allow_inf_nan=False)
+    evaluation_enabled: bool = False
+    evaluation_code_version: str | None = None
     retrieval_dense_top_k: int = Field(default=50, ge=1, le=16_384)
     retrieval_bm25_top_k: int = Field(default=50, ge=1, le=16_384)
     retrieval_fusion_top_k: int = Field(default=50, ge=1, le=16_384)
