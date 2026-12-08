@@ -1,6 +1,8 @@
 import { Alert, Button, Tag } from "antd";
 import { useEffect, useState } from "react";
 import { EvaluationCaseResults } from "./EvaluationCaseResults";
+import { EvaluationComparison } from "./EvaluationComparison";
+import { evaluationRunLabel, EvaluationRunConfiguration, EvaluationSchemeMetrics } from "./EvaluationReportDetails";
 import {
   createRun,
   evaluationMessage,
@@ -9,65 +11,19 @@ import {
   getRun,
   listRuns,
   RUN_STATUSES,
-  SCHEME_NAMES,
 } from "./evaluationApi";
 import type {
   EvaluationCaseReport,
-  EvaluationMetric,
   EvaluationReport,
   EvaluationRun,
 } from "./evaluationApi";
-
-const metrics = [
-  ["hit_at_10", "Hit@10"],
-  ["recall_at_10", "Recall@10"],
-  ["mrr_at_10", "MRR@10"],
-  ["fusion_recall_at_50", "融合 Recall@50"],
-  ["p95_ms", "检索 P95"],
-  ["error_rate", "执行错误率"],
-] as const;
 
 interface Details {
   report: EvaluationReport;
   cases: EvaluationCaseReport[];
 }
 
-const runDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
-function metricText(key: string, metric: EvaluationMetric) {
-  if (metric.value === null) return "无可计算样本";
-  if (key === "p95_ms") return `${metric.value.toFixed(2)} ms`;
-  if (key === "mrr_at_10") return metric.value.toFixed(3);
-  return `${(metric.value * 100).toFixed(1)}%`;
-}
-
-function SchemeMetrics({ schemes }: EvaluationReport) {
-  const rows = Object.entries(schemes);
-  const columns = metrics.filter(([key]) => rows.some(([, values]) => values[key] !== undefined));
-  return (
-    <div className="evaluation-table-container">
-      <table className="evaluation-table" aria-label="方案指标">
-        <thead><tr><th>方案</th>{columns.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
-        <tbody>
-          {rows.map(([scheme, values]) => (
-            <tr key={scheme}>
-              <th scope="row">{SCHEME_NAMES[scheme] ?? scheme}</th>
-              {columns.map(([key]) => {
-                const metric = values[key];
-                return (
-                  <td key={key}>
-                    {metric ? <><span>{metricText(key, metric)}</span><small>有效样本 {metric.sample_count} 题</small></> : "—"}
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function EvaluationRunReport({ initial }: { initial: EvaluationRun }) {
+function EvaluationRunReport({ initial, runs }: { initial: EvaluationRun; runs: EvaluationRun[] }) {
   const runId = initial.id;
   const [run, setRun] = useState(initial);
   const [details, setDetails] = useState<Details>();
@@ -120,17 +76,13 @@ function EvaluationRunReport({ initial }: { initial: EvaluationRun }) {
         </div>
         <progress value={run.completed_cases} max={run.total_cases} aria-label="评测进度" />
       </div>
-      <dl className="record-detail">
-        <dt>题集版本</dt><dd>{run.dataset_name} · 版本 {run.version}</dd>
-        <dt>模型</dt><dd>{Object.values(run.configuration.models).join("、")}</dd>
-        <dt>Top-K</dt><dd>{Object.entries(run.configuration.top_k).map(([stage, count]) => `${stage} ${count}`).join(" · ")}</dd>
-        <dt>代码版本</dt><dd>{run.configuration.code_version}</dd>
-      </dl>
+      <EvaluationRunConfiguration run={run} />
       {details ? (
         <>
-          <SchemeMetrics schemes={details.report.schemes} />
+          <EvaluationSchemeMetrics report={details.report} />
+          <EvaluationComparison currentRun={run} runs={runs} />
           <h3>逐题结果</h3>
-          <EvaluationCaseResults cases={details.cases} />
+          <EvaluationCaseResults cases={details.cases} outOfCorpus={details.report.out_of_corpus} />
         </>
       ) : <p role="status">{active ? "评测结束后生成报告。" : "正在加载报告…"}</p>}
     </div>
@@ -185,7 +137,7 @@ export function EvaluationRuns({ versionId, disabled }: { versionId: number; dis
             <label htmlFor="evaluation-run">运行记录</label>
             <select id="evaluation-run" value={selected} onChange={(event) => setSelected(Number(event.target.value))}>
               {runs.map((run) => (
-                <option value={run.id} key={run.id}>#{run.id} · {runDate.format(new Date(run.created_at))}</option>
+                <option value={run.id} key={run.id}>{evaluationRunLabel(run)}</option>
               ))}
             </select>
           </div>
@@ -194,7 +146,7 @@ export function EvaluationRuns({ versionId, disabled }: { versionId: number; dis
       </div>
       <p className="evaluation-meta">评测使用所选题集版本的已保存题目。</p>
       {error && <Alert className="page-alert" type="error" title={error} showIcon />}
-      {activeRun ? <EvaluationRunReport key={activeRun.id} initial={activeRun} /> : (
+      {activeRun ? <EvaluationRunReport key={activeRun.id} initial={activeRun} runs={runs} /> : (
         <p role="status">{loading ? "正在加载运行…" : "暂无评测运行"}</p>
       )}
     </section>

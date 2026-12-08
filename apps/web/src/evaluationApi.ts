@@ -58,8 +58,28 @@ export interface EvaluationMetric {
   sample_count: number;
 }
 
-export interface EvaluationReport {
-  schemes: Record<string, Record<string, EvaluationMetric | undefined>>;
+export type EvaluationMetrics = Record<string, EvaluationMetric | undefined>;
+export type EvaluationSchemes = Record<string, EvaluationMetrics>;
+
+interface EvaluationReportScope {
+  schemes: EvaluationSchemes;
+  sample_case_ids?: Record<string, Record<string, string[] | undefined>>;
+}
+
+export interface EvaluationReport extends EvaluationReportScope {
+  by_tag?: (EvaluationReportScope & { tag: string })[];
+  out_of_corpus?: EvaluationCaseReport[];
+}
+
+export interface EvaluationParticipant {
+  run_id: number;
+  scheme: string;
+}
+
+export interface EvaluationComparisonResult {
+  version_id: number;
+  participants: { run: EvaluationRun; scheme: string; metrics: EvaluationMetrics }[];
+  paired_case_ids: Record<string, string[] | undefined>;
 }
 
 export interface EvaluationHit {
@@ -140,11 +160,12 @@ export function getVersion(datasetId: number, version: number, signal?: AbortSig
   return request<EvaluationVersion>(`${path}/datasets/${datasetId}/versions/${version}`, { signal });
 }
 
-function post<T>(url: string, data: unknown) {
+function post<T>(url: string, data: unknown, signal?: AbortSignal) {
   return request<T>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
+    signal,
   });
 }
 
@@ -170,6 +191,10 @@ export function getReport(runId: number, signal?: AbortSignal) {
 
 export function getCaseResults(runId: number, signal?: AbortSignal) {
   return request<EvaluationCaseReport[]>(`${path}/runs/${runId}/cases`, { signal });
+}
+
+export function compareEvaluation(participants: EvaluationParticipant[], signal?: AbortSignal) {
+  return post<EvaluationComparisonResult>(`${path}/compare`, { participants }, signal);
 }
 
 export function evaluationMessage(error: unknown) {

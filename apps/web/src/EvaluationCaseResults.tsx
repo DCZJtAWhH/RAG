@@ -158,12 +158,21 @@ function CaseDetails({ item }: { item: EvaluationCaseReport }) {
   );
 }
 
-export function EvaluationCaseResults({ cases }: { cases: EvaluationCaseReport[] }) {
+export function EvaluationCaseResults({ cases, outOfCorpus }: {
+  cases: EvaluationCaseReport[];
+  outOfCorpus?: EvaluationCaseReport[];
+}) {
   const [filter, setFilter] = useState("");
-  const matchingCases = filter ? cases.filter((item) => Object.values(item.results).some((result) => {
-    if (result.diagnostics) return result.diagnostics.some(({ reason }) => reason === filter);
-    return result.outcome === filter || (filter === "miss" && result.outcome === "empty");
-  })) : cases;
+  const answered = cases.filter((item) => item.expected_knowledge_ids.length > 0);
+  const unannotated = outOfCorpus ?? cases.filter((item) => item.expected_knowledge_ids.length === 0);
+  const matching = (items: EvaluationCaseReport[]) => filter ? items.filter((item) =>
+    Object.values(item.results).some((result) => {
+      if (result.diagnostics) return result.diagnostics.some(({ reason }) => reason === filter);
+      return result.outcome === filter || (filter === "miss" && result.outcome === "empty");
+    })) : items;
+  const matchingAnswered = matching(answered);
+  const matchingOutside = matching(unannotated);
+  const count = matchingAnswered.length + matchingOutside.length;
 
   return (
     <div className="evaluation-fields">
@@ -175,11 +184,16 @@ export function EvaluationCaseResults({ cases }: { cases: EvaluationCaseReport[]
             {Object.entries(diagnosticLabels).map(([reason, label]) => <option key={reason} value={reason}>{label}</option>)}
           </select>
         </div>
-        <span className="evaluation-meta" aria-live="polite">显示 {matchingCases.length} / {cases.length} 题</span>
+        <span className="evaluation-meta" aria-live="polite">显示 {count} / {answered.length + unannotated.length} 题</span>
       </div>
-      {matchingCases.length > 0 ? matchingCases.map((item) => <CaseDetails key={item.case_id} item={item} />) : (
-        <p className="evaluation-meta">没有符合条件的题目。</p>
+      {matchingAnswered.map((item) => <CaseDetails key={item.case_id} item={item} />)}
+      {matchingOutside.length > 0 && (
+        <section className="evaluation-fields" aria-labelledby="evaluation-outside-title">
+          <h4 id="evaluation-outside-title">库外题</h4>
+          {matchingOutside.map((item) => <CaseDetails key={item.case_id} item={item} />)}
+        </section>
       )}
+      {count === 0 && <p className="evaluation-meta">没有符合条件的题目。</p>}
     </div>
   );
 }
