@@ -88,7 +88,7 @@ h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; lett
   border-radius: 10px;
 }
 .knowledge-form, .status-panel { padding: clamp(16px, 3vw, 30px); }
-.knowledge-form, .page-content:has(.knowledge-form) { max-width: 800px; }
+.knowledge-page { max-width: 800px; }
 .questions-field {
   min-inline-size: 0;
   border: 0;
@@ -113,6 +113,34 @@ h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; lett
 .record-detail dd { margin: 0; }
 .record-detail ol { margin: 0; padding-inline-start: 20px; }
 .record-answer { white-space: pre-wrap; }
+
+.knowledge-import {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: clamp(16px, 3vw, 30px);
+}
+.knowledge-import-file { justify-self: start; }
+.knowledge-import-note { margin: 0; color: #53676d; overflow-wrap: anywhere; }
+.knowledge-import-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 8px; }
+.knowledge-import-summary { display: grid; gap: 4px; }
+.knowledge-import-summary h2 { margin: 0; font-size: 20px; }
+.knowledge-import-summary p { margin: 0; }
+.knowledge-import-rows { list-style: none; margin: 0; padding: 0; }
+.knowledge-import-rows:empty { display: none; }
+.knowledge-import-row { border-top: 1px solid var(--line); padding: 16px 0; }
+.knowledge-import-row-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.knowledge-import-row-header h3 { margin: 0; font-size: 14px; color: #53676d; }
+.knowledge-import-row-actions { display: flex; gap: 8px; }
+.knowledge-import-row-errors { margin: 12px 0 0; padding-inline-start: 20px; color: #a61d24; }
+.knowledge-import-preview .ant-pagination { justify-self: start; max-width: 100%; flex-wrap: wrap; }
 
 @media (max-width: 620px) {
   .header-inner { flex-direction: column; gap: 6px; padding-top: 12px; }

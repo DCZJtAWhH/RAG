@@ -48,3 +48,11 @@ class KnowledgeChunk(Base):
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgeImport(Base):
+    __tablename__ = "knowledge_imports"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    content_hash: Mapped[str] = mapped_column(Text)
+    imported_count: Mapped[int] = mapped_column(Integer)

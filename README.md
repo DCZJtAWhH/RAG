@@ -52,6 +52,8 @@ uv run --locked poe init-milvus
 
 打开管理台 `http://127.0.0.1:4173` 使用录入、建库状态和检索调试。管理台在本机将 `/api` 请求代理到 8000 端口，调用方可直接访问 API 文档 `http://127.0.0.1:8000/docs`。
 
+在「知识录入 → 批量录入」选择 UTF-8 JSONL 文件。每行包含分类 `category`、问法数组 `questions` 和答案 `answer`。文件最多 2 MiB、1,000 条。解析后可逐条编辑或删除，点击「确认录入」才会保存当前列表。已保存的知识可在「建库状态」页跟踪。
+
 用 `Ctrl+C` 停止对应的 RAG 组件，重新执行该组件的启动命令即可重启。PostgreSQL 和 Milvus 继续由各自的 Compose 项目运行。
 
 ## Debian 12 容器部署
