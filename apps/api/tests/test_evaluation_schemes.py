@@ -58,7 +58,7 @@ def save_knowledge(client, query, category, answer):
 
 
 def test_four_milvus_paths_keep_exact_category_and_complete_progress_together(backend_settings):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True})
+    settings = backend_settings
     category = '外设 "甲" \\ 测试'
     query = "如何点亮键盘键帽背光？"
     with TestClient(create_app(settings)) as client:
@@ -100,7 +100,7 @@ def test_diagnostics_locate_filters_rank_boundary_and_scheme_failure(
     backend_settings, model_server, monkeypatch
 ):
     settings = backend_settings.model_copy(update={
-        "evaluation_enabled": True, "worker_max_attempts": 1, "worker_poll_seconds": 0.02,
+        "worker_max_attempts": 1, "worker_poll_seconds": 0.02,
         "retrieval_dense_top_k": 2, "retrieval_bm25_top_k": 3, "retrieval_fusion_top_k": 4,
     })
     category = "诊断验收"
@@ -244,7 +244,7 @@ async def fixture_sql(settings, statement, *parameters):
 
 
 def test_rrf_fusion_sample_survives_a_later_postgres_error(backend_settings, monkeypatch):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True, "worker_max_attempts": 1})
+    settings = backend_settings.model_copy(update={"worker_max_attempts": 1})
     query, category = "PostgreSQL 回查失败", "后续阶段"
     with TestClient(create_app(settings)) as client:
         expected = save_knowledge(client, query, category, "已召回的标注知识。")
@@ -292,7 +292,7 @@ def test_rrf_fusion_sample_survives_a_later_postgres_error(backend_settings, mon
 
 
 def test_queued_bm25_only_run_retains_its_original_configuration(backend_settings):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True})
+    settings = backend_settings
     legacy_config = {
         "models": {"bm25": "Milvus BM25"},
         "top_k": {"bm25": 50, "final": 10},
@@ -322,7 +322,7 @@ def test_queued_bm25_only_run_retains_its_original_configuration(backend_setting
 @pytest.fixture
 def reported_cases(backend_settings, monkeypatch):
     settings = backend_settings.model_copy(update={
-        "evaluation_enabled": True, "worker_max_attempts": 1, "worker_poll_seconds": 0.02,
+        "worker_max_attempts": 1, "worker_poll_seconds": 0.02,
         "evaluation_code_version": "first-baseline",
     })
     category = "可手算报告"

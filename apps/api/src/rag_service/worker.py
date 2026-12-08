@@ -90,13 +90,12 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 if once:
                     raise
                 logger.warning("PostgreSQL indexing operation failed (%s)", type(error).__name__)
-            if settings.evaluation_enabled:
-                try:
-                    worked = await evaluate_one(sessions, models, index, settings) or worked
-                except (SQLAlchemyError, OSError) as error:
-                    if once:
-                        raise
-                    logger.warning("PostgreSQL evaluation operation failed (%s)", type(error).__name__)
+            try:
+                worked = await evaluate_one(sessions, models, index, settings) or worked
+            except (SQLAlchemyError, OSError) as error:
+                if once:
+                    raise
+                logger.warning("PostgreSQL evaluation operation failed (%s)", type(error).__name__)
             if once:
                 return
             if not worked:

@@ -35,6 +35,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(knowledge_router)
     application.include_router(knowledge_import_router)
     application.include_router(retrieval_router)
-    if config.evaluation_enabled:
-        application.include_router(evaluation_router)
+    application.include_router(evaluation_router)
     return application

@@ -29,13 +29,14 @@ async def advance_evaluation(settings, items):
             assert await evaluate_one(sessions, models, index, settings)
 
 
-def test_evaluation_requires_test_deployment_opt_in(knowledge_client):
-    assert knowledge_client.get(f"{EVALUATION}/datasets").status_code == 404
+def test_evaluation_is_available_with_default_settings(knowledge_client):
+    response = knowledge_client.get(f"{EVALUATION}/datasets")
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)
 
 
 def test_jsonl_import_is_atomic_and_edits_create_immutable_versions(backend_settings):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True})
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(backend_settings)) as client:
         first = {"case_id": "键盘", "query": "  如何打开灯？  ", "category": " 外设 ",
                  "tags": ["中文"], "expected_knowledge_ids": [1, 2]}
         second = {"case_id": "库外", "query": "天气如何？", "expected_knowledge_ids": []}
@@ -72,7 +73,7 @@ def test_jsonl_import_is_atomic_and_edits_create_immutable_versions(backend_sett
 
 
 def test_bm25_run_validates_annotations_and_reports_indexed_knowledge(backend_settings):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True, "evaluation_code_version": "test-1"})
+    settings = backend_settings.model_copy(update={"evaluation_code_version": "test-1"})
     with TestClient(create_app(settings)) as client:
         knowledge = client.post("/api/v1/knowledge", json={
             "category": "外设", "questions": ["怎么打开键盘灯"], "answer": "按 Fn 加空格键。"
@@ -131,7 +132,7 @@ def test_bm25_run_validates_annotations_and_reports_indexed_knowledge(backend_se
 
 def test_worker_resumes_saved_results_and_preserves_queue_order(backend_settings, monkeypatch):
     settings = backend_settings.model_copy(update={
-        "evaluation_enabled": True, "worker_attempt_timeout_seconds": 8,
+        "worker_attempt_timeout_seconds": 8,
         "worker_lease_seconds": 10, "worker_max_attempts": 2, "worker_retry_delay_seconds": 0.01,
     })
     calls = []
@@ -225,8 +226,7 @@ def test_worker_resumes_saved_results_and_preserves_queue_order(backend_settings
 
 
 def test_evaluation_rejects_ids_outside_postgres_integer_ranges(backend_settings):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True})
-    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+    with TestClient(create_app(backend_settings), raise_server_exceptions=False) as client:
         for bad_id in (0, -1, 2**63):
             for suffix in ("", "/cases", "/report"):
                 assert client.get(f"{EVALUATION}/runs/{bad_id}{suffix}").status_code == 422
@@ -249,7 +249,7 @@ def test_evaluation_rejects_ids_outside_postgres_integer_ranges(backend_settings
 
 
 def test_delayed_lower_run_never_overtakes_an_active_run(backend_settings):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True})
+    settings = backend_settings
     with TestClient(create_app(settings)) as client:
         case = {"case_id": "排队", "query": "尚未有证据", "expected_knowledge_ids": []}
         version = client.post(f"{EVALUATION}/datasets/import", params={"name": "排队提交顺序"},
@@ -290,7 +290,7 @@ def test_delayed_lower_run_never_overtakes_an_active_run(backend_settings):
 
 
 def test_evaluation_reports_embedding_timeout_and_keeps_sibling_results(backend_settings, monkeypatch):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True, "worker_max_attempts": 1})
+    settings = backend_settings.model_copy(update={"worker_max_attempts": 1})
     query = "查询向量化超时验收"
     original = httpx.AsyncClient.request
     embedding_calls = 0
@@ -328,7 +328,7 @@ def test_evaluation_reports_embedding_timeout_and_keeps_sibling_results(backend_
 
 
 def test_bm25_excludes_milvus_candidates_until_knowledge_is_indexed(backend_settings, model_server, monkeypatch):
-    settings = backend_settings.model_copy(update={"evaluation_enabled": True, "worker_max_attempts": 1})
+    settings = backend_settings.model_copy(update={"worker_max_attempts": 1})
     with TestClient(create_app(settings)) as client:
         category = "状态过滤"
         knowledge = client.post("/api/v1/knowledge", json={
