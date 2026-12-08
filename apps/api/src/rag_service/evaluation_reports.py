@@ -7,6 +7,15 @@ from rag_service.db.evaluation import EvaluationCase, EvaluationResult, ResultSt
 from rag_service.evaluation_retrieval import FINAL_TOP_K, RRF, RRF_RERANK
 
 
+ERROR_RATE = "error_rate"
+P95 = "p95_ms"
+FUSION_RECALL = "fusion_recall_at_50"
+METRICS = ("hit_at_10", "recall_at_10", "mrr_at_10", P95, ERROR_RATE)
+
+MetricSamples = dict[str, dict[str, float]]
+CaseResults = list[tuple[EvaluationCase, EvaluationResult]]
+
+
 class DiagnosticReason(StrEnum):
     MISS = "miss"
     STATE_FILTERED = "state_filtered"
@@ -61,7 +70,7 @@ def case_outcome(case: EvaluationCase, result: EvaluationResult) -> str | None:
     return "miss"
 
 
-def case_report(rows: list[tuple[EvaluationCase, EvaluationResult]]) -> list[dict]:
+def case_report(rows: CaseResults) -> list[dict]:
     cases: dict[str, dict[str, Any]] = {}
     for case, result in rows:
         entry = cases.setdefault(case.case_id, {
@@ -79,7 +88,6 @@ def case_report(rows: list[tuple[EvaluationCase, EvaluationResult]]) -> list[dic
     return list(cases.values())
 
 
-
 def fusion_recall(case: EvaluationCase, result: EvaluationResult) -> float | None:
     if result.scheme != RRF or result.status not in (ResultStatus.SUCCEEDED, ResultStatus.FAILED):
         return None
@@ -91,37 +99,92 @@ def fusion_recall(case: EvaluationCase, result: EvaluationResult) -> float | Non
     return len(expected.intersection(recalled)) / len(expected)
 
 
-def scheme_report(scheme: str, rows: list[tuple[EvaluationCase, EvaluationResult]]) -> dict:
-    hits, recalls, reciprocal_ranks, latencies, errors = [], [], [], [], []
-    for case, result in rows:
-        if result.status == ResultStatus.FAILED:
-            errors.append(1)
-        elif result.status == ResultStatus.SUCCEEDED:
-            errors.append(0)
-            latencies.append(result.payload["timings_ms"]["total"])
-            expected = set(case.expected_knowledge_ids)
-            if not expected:
-                continue
-            matched = {
-                item["knowledge_id"]: item["rank"] for item in result.payload["results"]
-                if item["knowledge_id"] in expected
-            }
-            hits.append(int(bool(matched)))
-            recalls.append(len(matched) / len(expected))
-            reciprocal_ranks.append(1 / min(matched.values()) if matched else 0)
-    latencies.sort()
-    report = {
-        "hit_at_10": metric(hits),
-        "recall_at_10": metric(recalls),
-        "mrr_at_10": metric(reciprocal_ranks),
-        "p95_ms": {
-            "value": latencies[ceil(0.95 * len(latencies)) - 1] if latencies else None,
-            "sample_count": len(latencies),
-        },
-        "error_rate": metric(errors),
-    }
+def scheme_samples(scheme: str, rows: CaseResults) -> MetricSamples:
+    samples: MetricSamples = {name: {} for name in METRICS}
     if scheme == RRF:
-        report["fusion_recall_at_50"] = metric([
-            coverage for case, result in rows if (coverage := fusion_recall(case, result)) is not None
-        ])
-    return report
+        samples[FUSION_RECALL] = {}
+    for case, result in rows:
+        case_id = case.case_id
+        if scheme == RRF and (coverage := fusion_recall(case, result)) is not None:
+            samples[FUSION_RECALL][case_id] = coverage
+        if result.status == ResultStatus.FAILED:
+            samples[ERROR_RATE][case_id] = 1
+        if result.status != ResultStatus.SUCCEEDED:
+            continue
+        samples[ERROR_RATE][case_id] = 0
+        samples[P95][case_id] = result.payload["timings_ms"]["total"]
+        expected = set(case.expected_knowledge_ids)
+        if not expected:
+            continue
+        matched_ranks = {
+            item["knowledge_id"]: item["rank"]
+            for item in result.payload["results"] if item["knowledge_id"] in expected
+        }
+        samples["hit_at_10"][case_id] = int(bool(matched_ranks))
+        samples["recall_at_10"][case_id] = len(matched_ranks) / len(expected)
+        samples["mrr_at_10"][case_id] = 1 / min(matched_ranks.values()) if matched_ranks else 0
+    return samples
+
+
+def summarize_samples(samples: MetricSamples) -> dict:
+    summary = {}
+    for name, values in samples.items():
+        if name == P95:
+            latencies = sorted(values.values())
+            summary[name] = {
+                "value": latencies[ceil(0.95 * len(latencies)) - 1] if latencies else None,
+                "sample_count": len(latencies),
+            }
+        else:
+            summary[name] = metric(list(values.values()))
+    return summary
+
+
+def report_scope(schemes: list[str], rows: CaseResults) -> dict:
+    by_scheme: dict[str, CaseResults] = {scheme: [] for scheme in schemes}
+    for case, result in rows:
+        by_scheme[result.scheme].append((case, result))
+    samples = {scheme: scheme_samples(scheme, entries) for scheme, entries in by_scheme.items()}
+    return {
+        "schemes": {scheme: summarize_samples(values) for scheme, values in samples.items()},
+        "sample_case_ids": {
+            scheme: {name: list(case_values) for name, case_values in values.items()}
+            for scheme, values in samples.items()
+        },
+    }
+
+
+def run_report(schemes: list[str], rows: CaseResults) -> dict:
+    tags: dict[str, CaseResults] = {}
+    outside_corpus = []
+    for case, result in rows:
+        for tag in dict.fromkeys(case.tags):
+            tags.setdefault(tag, []).append((case, result))
+        if not case.expected_knowledge_ids:
+            outside_corpus.append((case, result))
+    return {
+        **report_scope(schemes, rows),
+        "by_tag": [{"tag": tag, **report_scope(schemes, entries)} for tag, entries in sorted(tags.items())],
+        "out_of_corpus": case_report(outside_corpus),
+    }
+
+
+def compare_samples(participants: list[MetricSamples]) -> tuple[dict[str, list[str]], list[dict]]:
+    first, *others = participants
+    paired = {
+        name: [
+            case_id for case_id in values
+            if all(case_id in participant[name] for participant in others)
+        ]
+        for name, values in first.items()
+        if name != ERROR_RATE and all(name in participant for participant in others)
+    }
+    summaries = [
+        summarize_samples({
+            **{name: {case_id: samples[name][case_id] for case_id in case_ids}
+               for name, case_ids in paired.items()},
+            ERROR_RATE: samples[ERROR_RATE],
+        })
+        for samples in participants
+    ]
+    return paired, summaries
