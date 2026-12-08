@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag_service.db.evaluation import (
@@ -19,7 +19,14 @@ from rag_service.db.evaluation import (
 )
 from rag_service.db.models import KnowledgeChunk
 from rag_service.dependencies import AppSettings, DatabaseSession
-from rag_service.evaluation_reports import DiagnosticReason, case_report, scheme_report
+from rag_service.evaluation_reports import (
+    CaseResults,
+    DiagnosticReason,
+    case_report,
+    compare_samples,
+    run_report,
+    scheme_samples,
+)
 from rag_service.evaluation_retrieval import BM25_TOP_K, DENSE_TOP_K, FINAL_TOP_K, FUSION_TOP_K, SCHEMES
 from rag_service.integrations.siliconflow import EMBEDDING_MODEL, RERANK_MODEL
 from rag_service.settings import Settings
@@ -29,6 +36,15 @@ router = APIRouter()
 
 class RunInput(BaseModel):
     version_id: int
+
+
+class ParticipantInput(BaseModel):
+    run_id: int = Field(gt=0, le=2**63 - 1)
+    scheme: str
+
+
+class ComparisonInput(BaseModel):
+    participants: list[ParticipantInput] = Field(min_length=2)
 
 
 @cache
@@ -159,28 +175,27 @@ async def get_run(run_id: int, session: DatabaseSession):
     return run_payload(run, version, dataset, total=total, completed=completed, failed=failed)
 
 
-async def get_run_results(
-    session: AsyncSession, run_id: int
-) -> tuple[EvaluationRun, list[tuple[EvaluationCase, EvaluationResult]]]:
+def version_results(version_id: int):
+    return (
+        select(EvaluationCase, EvaluationResult)
+        .join(EvaluationResult, EvaluationResult.case_id == EvaluationCase.case_id)
+        .where(EvaluationCase.version_id == version_id)
+        .order_by(EvaluationCase.position, EvaluationResult.scheme)
+    )
+
+
+async def get_run_results(session: AsyncSession, run_id: int) -> tuple[EvaluationRun, CaseResults]:
     run = await session.get(EvaluationRun, run_id)
     if run is None:
         raise HTTPException(404, detail="评测运行不存在。")
-    rows = await session.execute(
-        select(EvaluationCase, EvaluationResult)
-        .join(EvaluationResult, EvaluationResult.case_id == EvaluationCase.case_id)
-        .where(EvaluationCase.version_id == run.version_id, EvaluationResult.run_id == run.id)
-        .order_by(EvaluationCase.position, EvaluationResult.scheme)
-    )
+    rows = await session.execute(version_results(run.version_id).where(EvaluationResult.run_id == run.id))
     return run, [(case, result) for case, result in rows]
 
 
 @router.get("/runs/{run_id}/report")
 async def get_run_report(run_id: int, session: DatabaseSession):
     run, results = await get_run_results(session, run_id)
-    return {"schemes": {
-        scheme: scheme_report(scheme, [(case, result) for case, result in results if result.scheme == scheme])
-        for scheme in run.schemes
-    }}
+    return run_report(run.schemes, results)
 
 
 @router.get("/runs/{run_id}/cases")
@@ -195,3 +210,46 @@ async def get_run_cases(
         case for case in cases
         if any(event["reason"] == reason for result in case["results"].values() for event in result["diagnostics"])
     ]
+
+
+@router.post("/compare")
+async def compare_runs(body: ComparisonInput, session: DatabaseSession):
+    selected = [(entry.run_id, entry.scheme) for entry in body.participants]
+    if len(set(selected)) != len(selected):
+        raise HTTPException(422, detail="同一运行中的同一方案只能选择一次。")
+
+    # Read every participant and its eligible results from the same database snapshot.
+    await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    run_ids = {run_id for run_id, _ in selected}
+    rows = await session.execute(runs_with_progress().where(EvaluationRun.id.in_(run_ids)))
+    runs = {
+        run.id: run_payload(run, version, dataset, total=total, completed=completed, failed=failed)
+        for run, version, dataset, total, completed, failed in rows
+    }
+    if run_ids != runs.keys():
+        raise HTTPException(404, detail="所选评测运行不存在。")
+    version_ids = {run["version_id"] for run in runs.values()}
+    if len(version_ids) != 1:
+        raise HTTPException(422, detail="请选择相同题集版本的运行。")
+    if any(scheme not in runs[run_id]["schemes"] for run_id, scheme in selected):
+        raise HTTPException(422, detail="所选方案未在对应运行中执行。")
+
+    version_id = version_ids.pop()
+    by_participant: dict[tuple[int, str], CaseResults] = {key: [] for key in selected}
+    rows = await session.execute(version_results(version_id).where(
+        tuple_(EvaluationResult.run_id, EvaluationResult.scheme).in_(selected)
+    ))
+    for case, result in rows:
+        by_participant[(result.run_id, result.scheme)].append((case, result))
+
+    paired, summaries = compare_samples([
+        scheme_samples(scheme, by_participant[(run_id, scheme)]) for run_id, scheme in selected
+    ])
+    return {
+        "version_id": version_id,
+        "participants": [
+            {"run": runs[run_id], "scheme": scheme, "metrics": summary}
+            for (run_id, scheme), summary in zip(selected, summaries, strict=True)
+        ],
+        "paired_case_ids": paired,
+    }

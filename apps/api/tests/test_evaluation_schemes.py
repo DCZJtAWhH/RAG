@@ -6,6 +6,7 @@ from contextlib import suppress
 import asyncpg
 import grpc
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from pymilvus import AsyncMilvusClient, RRFRanker
 from sqlalchemy.engine import make_url
@@ -248,7 +249,7 @@ def test_rrf_fusion_sample_survives_a_later_postgres_error(backend_settings, mon
     with TestClient(create_app(settings)) as client:
         expected = save_knowledge(client, query, category, "已召回的标注知识。")
         asyncio.run(run_worker(settings, once=True))
-        _, path = submit_run(client, "融合成功后回查失败", [
+        first, path = submit_run(client, "融合成功后回查失败", [
             {"case_id": "回查故障", "query": query, "category": category, "expected_knowledge_ids": [expected]},
         ])
 
@@ -279,6 +280,16 @@ def test_rrf_fusion_sample_survives_a_later_postgres_error(backend_settings, mon
         assert summary["error_rate"] == {"value": 1, "sample_count": 1}
         assert asyncio.run(wait_for_run(client, settings, path))["completed_cases"] == 1
 
+        next_run = client.post(f"{EVALUATION}/runs", json={"version_id": first["version_id"]}).json()
+        second_path = f"{EVALUATION}/runs/{next_run['id']}"
+        assert asyncio.run(wait_for_run(client, settings, second_path))["status"] == "completed"
+        compared = client.post(f"{EVALUATION}/compare", json={"participants": [
+            {"run_id": run["id"], "scheme": "rrf"} for run in (first, next_run)
+        ]}).json()
+        assert compared["paired_case_ids"]["fusion_recall_at_50"] == ["回查故障"]
+        assert compared["paired_case_ids"]["hit_at_10"] == []
+        assert [side["metrics"]["error_rate"]["value"] for side in compared["participants"]] == [1, 0]
+
 
 def test_queued_bm25_only_run_retains_its_original_configuration(backend_settings):
     settings = backend_settings.model_copy(update={"evaluation_enabled": True})
@@ -306,3 +317,186 @@ def test_queued_bm25_only_run_retains_its_original_configuration(backend_setting
         assert actual["schemes"] == ["bm25"]
         assert actual["configuration"] == legacy_config
         assert set(client.get(f"{path}/report").json()["schemes"]) == {"bm25"}
+
+
+@pytest.fixture
+def reported_cases(backend_settings, monkeypatch):
+    settings = backend_settings.model_copy(update={
+        "evaluation_enabled": True, "worker_max_attempts": 1, "worker_poll_seconds": 0.02,
+        "evaluation_code_version": "first-baseline",
+    })
+    category = "可手算报告"
+    with TestClient(create_app(settings)) as client:
+        first, second, filler, other = (
+            save_knowledge(client, title, category, title) for title in ["证据一", "证据二", "干扰项", "干扰项二"]
+        )
+
+        async def index_records():
+            async with connect_backend(settings) as (sessions, index, models):
+                for _ in range(4):
+                    assert await index_one(sessions, models, index, settings)
+
+        asyncio.run(index_records())
+        gold = {
+            "完全命中": ([first, second], ["质量"]),
+            "部分命中": ([first, second], ["质量", "质量", "边界"]),
+            "成功空结果": ([first], ["边界"]),
+            "未命中": ([first], []),
+            "执行失败": ([first], ["错误"]),
+            "库外有返回": ([], ["无答案"]),
+            "库外空结果": ([], ["无答案"]),
+        }
+        cases = [
+            {"case_id": query, "query": query, "category": category, "expected_knowledge_ids": ids, "tags": tags}
+            for query, (ids, tags) in gold.items()
+        ]
+        outcomes = {
+            "完全命中": [first, second], "部分命中": [filler, other, second],
+            "成功空结果": [], "未命中": [filler], "执行失败": [first], "库外有返回": [other], "库外空结果": [],
+        }
+        scenario = {"second_run": False, "dense_query": ""}
+        original_request = httpx.AsyncClient.request
+
+        async def record_query(http, method, url, **kwargs):
+            if url.endswith("/embeddings"):
+                scenario["dense_query"] = kwargs["json"]["input"]
+            return await original_request(http, method, url, **kwargs)
+
+        def unavailable():
+            return grpc.aio.AioRpcError(
+                grpc.StatusCode.RESOURCE_EXHAUSTED, grpc.aio.Metadata(), grpc.aio.Metadata(), details="test",
+            )
+
+        async def search(_milvus, _collection, *, data, anns_field, **_):
+            if anns_field == "dense":
+                query = scenario["dense_query"]
+                if query == "部分命中":
+                    raise unavailable()
+            else:
+                query = data[0]
+                failures = {"完全命中", "未命中"} if scenario["second_run"] else {"执行失败"}
+                if query in failures:
+                    raise unavailable()
+                if scenario["second_run"] and query == "部分命中":
+                    return [[{"id": filler}]]
+            return [[{"id": knowledge_id} for knowledge_id in outcomes[query]]]
+
+        async def fusion(_milvus, _collection, *, reqs, **_):
+            query = reqs[1].data[0]
+            if scenario["second_run"] and query == "完全命中":
+                raise unavailable()
+            return [[{"id": knowledge_id} for knowledge_id in outcomes[query]]]
+
+        monkeypatch.setattr(httpx.AsyncClient, "request", record_query)
+        monkeypatch.setattr(AsyncMilvusClient, "search", search)
+        monkeypatch.setattr(AsyncMilvusClient, "hybrid_search", fusion)
+        run, path = submit_run(client, category, cases)
+        assert asyncio.run(wait_for_run(client, settings, path))["status"] == "completed_with_failures"
+        yield client, settings, run, path, cases, scenario, other
+
+
+def test_report_slices_tags_and_exposes_out_of_corpus_results(reported_cases):
+    client, _, _, path, _, _, returned_id = reported_cases
+    report = client.get(f"{path}/report").json()
+    bm25 = report["schemes"]["bm25"]
+    assert bm25["hit_at_10"] == {"value": 0.5, "sample_count": 4}
+    assert bm25["recall_at_10"] == {"value": 0.375, "sample_count": 4}
+    assert bm25["mrr_at_10"] == {"value": pytest.approx(1 / 3), "sample_count": 4}
+    assert bm25["p95_ms"]["sample_count"] == 6
+    assert bm25["error_rate"] == {"value": pytest.approx(1 / 7), "sample_count": 7}
+    assert report["schemes"]["rrf"]["fusion_recall_at_50"] == {"value": 0.5, "sample_count": 5}
+
+    tags = {entry["tag"]: entry["schemes"] for entry in report["by_tag"]}
+    assert tags["质量"]["bm25"]["recall_at_10"] == {"value": 0.75, "sample_count": 2}
+    assert tags["质量"]["rrf"]["fusion_recall_at_50"] == {"value": 0.75, "sample_count": 2}
+    assert tags["边界"]["bm25"]["mrr_at_10"] == {"value": pytest.approx(1 / 6), "sample_count": 2}
+    assert tags["错误"]["bm25"]["error_rate"] == {"value": 1, "sample_count": 1}
+    assert tags["错误"]["bm25"]["p95_ms"] == {"value": None, "sample_count": 0}
+    assert tags["无答案"]["bm25"]["hit_at_10"] == {"value": None, "sample_count": 0}
+    assert tags["无答案"]["bm25"]["p95_ms"]["sample_count"] == 2
+
+    outside = {case["case_id"]: case["results"]["bm25"] for case in report["out_of_corpus"]}
+    assert list(outside) == ["库外有返回", "库外空结果"]
+    assert outside["库外空结果"]["results"] == []
+    returned = outside["库外有返回"]["results"][0]
+    assert (returned["knowledge_id"], returned["answer"]) == (returned_id, "干扰项二")
+    assert report["sample_case_ids"]["bm25"]["hit_at_10"] == ["完全命中", "部分命中", "成功空结果", "未命中"]
+
+
+def test_comparison_uses_common_eligible_cases_but_preserves_each_error_rate(reported_cases):
+    client, settings, baseline, baseline_path, cases, behavior, _ = reported_cases
+    behavior["second_run"] = True
+    second_settings = settings.model_copy(update={"evaluation_code_version": "second-baseline"})
+    with TestClient(create_app(second_settings)) as second_client:
+        created = second_client.post(f"{EVALUATION}/runs", json={"version_id": baseline["version_id"]})
+        assert created.status_code == 201
+        next_run = created.json()
+    second_path = f"{EVALUATION}/runs/{next_run['id']}"
+    assert asyncio.run(wait_for_run(client, second_settings, second_path))["status"] == "completed_with_failures"
+
+    history = client.get(f"{EVALUATION}/runs", params={"version_id": baseline["version_id"]}).json()
+    assert [run["id"] for run in history] == [next_run["id"], baseline["id"]]
+
+    def compare(*selections, status=200):
+        response = client.post(
+            f"{EVALUATION}/compare",
+            json={"participants": [{"run_id": run_id, "scheme": scheme} for run_id, scheme in selections]},
+        )
+        assert response.status_code == status, response.text
+        return response.json()
+
+    a, b = baseline["id"], next_run["id"]
+    comparison = compare((a, "bm25"), (b, "bm25"))
+    assert comparison["version_id"] == baseline["version_id"]
+    left, right = comparison["participants"]
+    assert [part["run"]["configuration"]["code_version"] for part in (left, right)] == [
+        "first-baseline", "second-baseline",
+    ]
+    assert [part["run"]["id"] for part in (left, right)] == [a, b]
+    paired = comparison["paired_case_ids"]
+    quality_cases = ["部分命中", "成功空结果"]
+    assert paired == dict(
+        hit_at_10=quality_cases, recall_at_10=quality_cases, mrr_at_10=quality_cases,
+        p95_ms=[*quality_cases, "库外有返回", "库外空结果"],
+    )
+    assert left["metrics"]["hit_at_10"] == {"value": 0.5, "sample_count": 2}
+    assert left["metrics"]["recall_at_10"] == {"value": 0.25, "sample_count": 2}
+    assert left["metrics"]["mrr_at_10"] == {"value": pytest.approx(1 / 6), "sample_count": 2}
+    assert right["metrics"]["hit_at_10"] == {"value": 0, "sample_count": 2}
+    assert right["metrics"]["recall_at_10"] == {"value": 0, "sample_count": 2}
+    assert left["metrics"]["error_rate"] == {"value": pytest.approx(1 / 7), "sample_count": 7}
+    assert right["metrics"]["error_rate"] == {"value": pytest.approx(2 / 7), "sample_count": 7}
+    for endpoint, participant in [(baseline_path, left), (second_path, right)]:
+        latencies = [
+            case["results"]["bm25"]["timings_ms"]["total"]
+            for case in client.get(f"{endpoint}/cases").json() if case["case_id"] in paired["p95_ms"]
+        ]
+        assert participant["metrics"]["p95_ms"] == {"value": max(latencies), "sample_count": 4}
+
+    three = compare((a, "bm25"), (a, "dense"), (b, "bm25"))
+    assert three["paired_case_ids"]["hit_at_10"] == ["成功空结果"]
+    assert three["paired_case_ids"]["p95_ms"] == ["成功空结果", "库外有返回", "库外空结果"]
+    assert all(participant["metrics"]["hit_at_10"] == {"value": 0, "sample_count": 1}
+               for participant in three["participants"])
+    mixed = compare((a, "rrf"), (a, "dense"))
+    assert "fusion_recall_at_50" not in mixed["paired_case_ids"]
+    assert all("fusion_recall_at_50" not in side["metrics"] for side in mixed["participants"])
+    fusion = compare((a, "rrf"), (b, "rrf"))
+    assert fusion["paired_case_ids"]["fusion_recall_at_50"] == ["部分命中", "成功空结果", "未命中", "执行失败"]
+    assert all(side["metrics"]["fusion_recall_at_50"] == {"value": 0.375, "sample_count": 4}
+               for side in fusion["participants"])
+
+    pending = client.post(f"{EVALUATION}/runs", json={"version_id": baseline["version_id"]}).json()["id"]
+    empty = compare((a, "bm25"), (pending, "bm25"))
+    assert empty["paired_case_ids"] == {name: [] for name in paired}
+    for side in empty["participants"]:
+        assert all(side["metrics"][name] == {"value": None, "sample_count": 0} for name in paired)
+    assert empty["participants"][0]["metrics"]["error_rate"]["sample_count"] == 7
+    assert empty["participants"][1]["metrics"]["error_rate"] == {"value": None, "sample_count": 0}
+
+    version_path = f"{EVALUATION}/datasets/{baseline['dataset_id']}/versions"
+    next_version = client.post(version_path, json={"cases": cases}).json()
+    wrong_version = client.post(f"{EVALUATION}/runs", json={"version_id": next_version["id"]}).json()["id"]
+    compare((a, "bm25"), (wrong_version, "bm25"), status=422)
+    compare((a, "bm25"), (a, "bm25"), status=422)
+    compare((a, "bm25"), (b, "not-a-scheme"), status=422)
