@@ -219,3 +219,32 @@ class MilvusIndex:
                 "Milvus 混合召回失败。", retryable=_error_code(error) not in MILVUS_PERMANENT_ERROR_CODES
             ) from error
         return [hit[ID_FIELD] for hit in results[0]] if results else []
+
+    async def bm25_search(self, query: str, category: str | None, limit: int) -> list[int]:
+        filters = {}
+        if category is not None:
+            filters = {
+                "filter": f"{CATEGORY_FIELD} == {{category}}",
+                "filter_params": {"category": category},
+            }
+        try:
+            results = await self.client.search(
+                self.collection,
+                data=[query],
+                anns_field=SPARSE_FIELD,
+                search_params={"metric_type": SPARSE_METRIC},
+                limit=limit,
+                consistency_level="Strong",
+                timeout=self.timeout,
+                **filters,
+            )
+        except MILVUS_OPERATION_ERRORS as error:
+            code = _error_code(error)
+            if code == StatusCode.DEADLINE_EXCEEDED:
+                summary = "Milvus BM25 召回超时。"
+            elif code == StatusCode.RESOURCE_EXHAUSTED:
+                summary = "Milvus BM25 召回受限。"
+            else:
+                summary = "Milvus BM25 召回失败。"
+            raise UpstreamError(summary, retryable=code not in MILVUS_PERMANENT_ERROR_CODES) from error
+        return [hit[ID_FIELD] for hit in results[0]] if results else []
