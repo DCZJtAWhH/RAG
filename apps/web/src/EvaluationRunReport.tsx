@@ -1,5 +1,6 @@
 import { Alert, Button, Tag } from "antd";
 import { useEffect, useState } from "react";
+import { EvaluationCaseResults } from "./EvaluationCaseResults";
 import {
   createRun,
   evaluationMessage,
@@ -12,7 +13,6 @@ import {
 } from "./evaluationApi";
 import type {
   EvaluationCaseReport,
-  EvaluationCaseResult,
   EvaluationMetric,
   EvaluationReport,
   EvaluationRun,
@@ -22,17 +22,10 @@ const metrics = [
   ["hit_at_10", "Hit@10"],
   ["recall_at_10", "Recall@10"],
   ["mrr_at_10", "MRR@10"],
+  ["fusion_recall_at_50", "融合 Recall@50"],
   ["p95_ms", "检索 P95"],
   ["error_rate", "执行错误率"],
 ] as const;
-
-const outcomes: Record<NonNullable<EvaluationCaseResult["outcome"]>, string> = {
-  out_of_corpus: "库外题",
-  empty: "成功空结果",
-  hit: "命中",
-  miss: "成功未命中",
-  failed: "执行失败",
-};
 
 interface Details {
   report: EvaluationReport;
@@ -40,14 +33,6 @@ interface Details {
 }
 
 const runDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
-const stageLabels: Record<string, string> = {
-  embedding: "查询向量化",
-  recall: "Milvus 召回",
-  postgres: "回查知识",
-  rerank: "精排",
-  total: "总计",
-};
-
 function metricText(key: string, metric: EvaluationMetric) {
   if (metric.value === null) return "无可计算样本";
   if (key === "p95_ms") return `${metric.value.toFixed(2)} ms`;
@@ -55,46 +40,29 @@ function metricText(key: string, metric: EvaluationMetric) {
   return `${(metric.value * 100).toFixed(1)}%`;
 }
 
-function CaseResult({ scheme, result }: { scheme: string; result: EvaluationCaseResult }) {
-  const outcome = result.outcome ? outcomes[result.outcome] : result.status === "processing" ? "执行中" : "待执行";
+function SchemeMetrics({ schemes }: EvaluationReport) {
+  const rows = Object.entries(schemes);
+  const columns = metrics.filter(([key]) => rows.some(([, values]) => values[key] !== undefined));
   return (
-    <div className="evaluation-case-result">
-      <h4>{SCHEME_NAMES[scheme] ?? scheme} <Tag color={result.outcome === "failed" ? "red" : undefined}>{outcome}</Tag></h4>
-      {result.status === "failed" && (
-        <p>{[result.error_stage && (stageLabels[result.error_stage] ?? result.error_stage), result.error_summary].filter(Boolean).join(" · ")}</p>
-      )}
-      {result.status === "succeeded" && (result.results?.length ? (
-        <ol className="evaluation-hits">
-          {result.results.map((hit) => (
-            <li key={hit.knowledge_id}>
-              <strong>第 {hit.rank} 名 · 知识 #{hit.knowledge_id} · {hit.category}</strong>
-              <span>{hit.questions.join(" / ")}</span>
-              <span>{hit.answer}</span>
-            </li>
+    <div className="evaluation-table-container">
+      <table className="evaluation-table" aria-label="方案指标">
+        <thead><tr><th>方案</th>{columns.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
+        <tbody>
+          {rows.map(([scheme, values]) => (
+            <tr key={scheme}>
+              <th scope="row">{SCHEME_NAMES[scheme] ?? scheme}</th>
+              {columns.map(([key]) => {
+                const metric = values[key];
+                return (
+                  <td key={key}>
+                    {metric ? <><span>{metricText(key, metric)}</span><small>有效样本 {metric.sample_count} 题</small></> : "—"}
+                  </td>
+                );
+              })}
+            </tr>
           ))}
-        </ol>
-      ) : <p>返回 0 条</p>)}
-      {result.timings_ms && <p className="evaluation-meta">
-        {Object.entries(result.timings_ms).map(([stage, time]) => `${stageLabels[stage] ?? stage} ${time.toFixed(2)} ms`).join(" · ")}
-      </p>}
-    </div>
-  );
-}
-
-export function EvaluationCaseResults({ cases }: { cases: EvaluationCaseReport[] }) {
-  return (
-    <div className="evaluation-fields">
-      {cases.map((item) => (
-        <details className="evaluation-case" key={item.case_id}>
-          <summary>{item.case_id} · {item.query}</summary>
-          <p className="evaluation-meta">
-            分类 {item.category ?? "全部"} · 标签 {item.tags.join("、") || "—"} · 标注 {item.expected_knowledge_ids.join("、") || "库外题"}
-          </p>
-          {Object.entries(item.results).map(([scheme, result]) => (
-            <CaseResult key={scheme} scheme={scheme} result={result} />
-          ))}
-        </details>
-      ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -160,21 +128,7 @@ function EvaluationRunReport({ initial }: { initial: EvaluationRun }) {
       </dl>
       {details ? (
         <>
-          <div className="evaluation-table-container">
-            <table className="evaluation-table" aria-label="方案指标">
-              <thead><tr><th>方案</th>{metrics.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
-              <tbody>
-                {Object.entries(details.report.schemes).map(([scheme, values]) => (
-                  <tr key={scheme}>
-                    <th scope="row">{SCHEME_NAMES[scheme] ?? scheme}</th>
-                    {metrics.map(([key]) => (
-                      <td key={key}>{metricText(key, values[key])}<small>有效样本 {values[key].sample_count} 题</small></td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <SchemeMetrics schemes={details.report.schemes} />
           <h3>逐题结果</h3>
           <EvaluationCaseResults cases={details.cases} />
         </>

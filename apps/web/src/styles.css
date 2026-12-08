@@ -195,6 +195,10 @@ h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; lett
 .evaluation-case summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
 .evaluation-case-result { border-top: 1px solid var(--line); }
 .evaluation-case-result h4 { margin: 8px 0; }
+.evaluation-diagnostics { margin: 8px 0; padding-inline-start: 20px; }
+.evaluation-trace { margin: 12px 0; }
+.evaluation-trace .evaluation-table-container { margin-top: 8px; }
+.evaluation-trace td { font-variant-numeric: tabular-nums; }
 .evaluation-hits { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
 .evaluation-hits li { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .evaluation-hits li span:last-child { white-space: pre-wrap; }

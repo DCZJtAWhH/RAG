@@ -59,7 +59,7 @@ export interface EvaluationMetric {
 }
 
 export interface EvaluationReport {
-  schemes: Record<string, Record<string, EvaluationMetric>>;
+  schemes: Record<string, Record<string, EvaluationMetric | undefined>>;
 }
 
 export interface EvaluationHit {
@@ -68,6 +68,28 @@ export interface EvaluationHit {
   category: string;
   questions: string[];
   answer: string;
+  rerank_score?: number | null;
+}
+
+export type EvaluationDiagnosticReason = "miss" | "state_filtered" | "category_mismatch" | "rerank_dropped" | "failed";
+
+export interface EvaluationDiagnostic {
+  reason: EvaluationDiagnosticReason;
+  knowledge_id: number | null;
+}
+
+export interface EvaluationRecallCandidate {
+  knowledge_id: number;
+  rank: number;
+  filter_reason?: "state_filtered" | "category_mismatch" | "missing_knowledge" | null;
+}
+
+export interface EvaluationFilteredCandidate {
+  knowledge_id: number;
+  rank: number;
+  recall_rank: number;
+  rerank_rank?: number | null;
+  rerank_score?: number | null;
 }
 
 export interface EvaluationCaseResult {
@@ -77,6 +99,9 @@ export interface EvaluationCaseResult {
   error_summary: string | null;
   results?: EvaluationHit[];
   timings_ms?: Record<string, number>;
+  recall_candidates?: EvaluationRecallCandidate[];
+  filtered_candidates?: EvaluationFilteredCandidate[];
+  diagnostics?: EvaluationDiagnostic[];
 }
 
 export interface EvaluationCaseReport extends EvaluationCase {
@@ -91,7 +116,12 @@ export const RUN_STATUSES: Record<EvaluationRun["status"], string> = {
   failed: "运行失败",
 };
 
-export const SCHEME_NAMES: Record<string, string> = { bm25: "BM25" };
+export const SCHEME_NAMES: Record<string, string> = {
+  bm25: "BM25",
+  dense: "向量",
+  rrf: "RRF",
+  rrf_rerank: "RRF + 精排",
+};
 
 export function listDatasets(signal?: AbortSignal) {
   return request<EvaluationDataset[]>(`${path}/datasets`, { signal });
