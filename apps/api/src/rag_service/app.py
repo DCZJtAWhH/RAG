@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from rag_service.backend import connect_backend
+from rag_service.evaluation_api import router as evaluation_router
 from rag_service.knowledge import router as knowledge_router
 from rag_service.retrieval import router as retrieval_router
 from rag_service.settings import Settings
@@ -34,9 +35,10 @@ async def invalid_request(_request: Request, error: RequestValidationError) -> J
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    config = settings if settings is not None else Settings()
+
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        config = settings if settings is not None else Settings()
         async with connect_backend(config) as backend:
             application.state.settings = config
             application.state.sessions = backend.sessions
@@ -48,4 +50,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_exception_handler(RequestValidationError, invalid_request)
     application.include_router(knowledge_router)
     application.include_router(retrieval_router)
+    if config.evaluation_enabled:
+        application.include_router(evaluation_router)
     return application

@@ -4,6 +4,7 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from rag_service.db import evaluation  # noqa: F401  Registers evaluation tables.
 from rag_service.db.models import Base
 from rag_service.settings import Settings
 

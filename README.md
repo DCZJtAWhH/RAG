@@ -96,6 +96,16 @@ docker compose -f docker/backend/docker-compose.yml ps
 docker compose -f docker/backend/docker-compose.yml logs --tail 100 api worker
 ```
 
+## 测试部署的检索评测
+
+在测试部署的 API 和 Worker 配置中设置 `EVALUATION_ENABLED=true`，执行 PostgreSQL 迁移后重启服务。打开现有管理台并选择「检索评测」。Docker Compose 部署的 API 和 Worker 共用 `docker/backend/.env`。未启用该配置时，管理台隐藏入口，评测接口不可用。
+
+导入 UTF-8 JSONL 题集，每行填写 `case_id`、`query` 和整数数组 `expected_knowledge_ids`，也可填写 `category` 和 `tags`。空标注数组表示库外题。编辑后保存生成新版本，旧版本和已有运行继续保留。选择版本发起运行，Worker 按队列处理并逐项保存结果。
+
+可设置 `EVALUATION_CODE_VERSION` 为部署对应的 Git 提交 SHA。留空时，运行记录使用已安装后端源码的 SHA-256 指纹。检索 P95 使用最近秩法，即排序后的第 `ceil(0.95 × 样本数)` 项。各次运行直接使用测试部署当前连接的 PostgreSQL 和 Milvus。
+
+报告展示全题集和各标签的指标与样本数，并列出库外题的返回内容。选择同一题集版本的运行与方案进行对比时，可查看共同样本和运行配置。质量指标和耗时按各指标的共同样本计算，执行错误率按各方自己的已结束题目计算。独立 RRF 的融合 Recall@50 使用状态过滤前的候选，对比该指标时采用各方均完成融合的有答案题。
+
 ## 验收
 
 在管理台录入问答并记录返回的知识 ID。在状态页手动刷新，确认记录变为「已建库」，然后在检索调试页用相关问法查询同一 ID。失败记录可以在状态页查看原因，执行「重试」后仍用原 ID 跟踪。也可通过公开 API 查看分页状态和检索诊断。

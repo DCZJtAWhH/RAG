@@ -116,7 +116,7 @@ h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; lett
 
 @media (max-width: 620px) {
   .header-inner { flex-direction: column; gap: 6px; padding-top: 12px; }
-  .site-header nav { gap: 4px; }
+  .site-header nav { flex-wrap: wrap; justify-content: center; gap: 4px; }
   .site-header nav a { padding-inline: 10px; }
   main { padding-top: 28px; }
   .form-actions .ant-btn { width: 100%; }
@@ -133,3 +133,90 @@ h1 { margin: 0 0 18px; font-size: clamp(26px, 4vw, 34px); line-height: 1.2; lett
 .search-results { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
 .search-result-meta { margin: 0 0 8px; color: #53676d; overflow-wrap: anywhere; }
 .search-result-meta:last-of-type { margin-bottom: 16px; }
+
+.evaluation-page { display: grid; gap: 16px; }
+.evaluation-page > h1 { margin-bottom: 2px; }
+.evaluation-page > .page-alert { margin-bottom: 0; }
+.evaluation-panel { min-width: 0; padding: clamp(16px, 3vw, 26px); }
+.evaluation-panel h2 { margin: 0 0 16px; font-size: 20px; }
+.evaluation-panel h3 { margin: 6px 0 0; font-size: 17px; }
+.evaluation-panel p { line-height: 1.6; }
+.evaluation-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.evaluation-form > .evaluation-field, .evaluation-form > label { flex: 1 1 180px; max-width: 420px; min-width: 0; }
+.evaluation-form input, .evaluation-form select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #c8d4d6;
+  border-radius: 6px;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+.evaluation-form input[type="file"] { padding-block: 7px; }
+.evaluation-form input:focus-visible, .evaluation-form select:focus-visible {
+  outline: 2px solid #14675f;
+  outline-offset: 2px;
+}
+.evaluation-field, .evaluation-form > label { display: grid; min-width: 0; gap: 5px; }
+.evaluation-form + .evaluation-fields { margin-top: 16px; }
+.evaluation-fields { display: grid; min-width: 0; gap: 12px; }
+.evaluation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.evaluation-table-container { max-height: 400px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.evaluation-table { width: 100%; min-width: 600px; border-collapse: separate; border-spacing: 0; }
+.evaluation-table th, .evaluation-table td {
+  padding: 9px 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.evaluation-table th { font-weight: 600; }
+.evaluation-table thead th { position: sticky; top: 0; z-index: 1; background: #f3f7f6; white-space: nowrap; }
+.evaluation-table[aria-label="题目预览"] th:first-child { min-width: 96px; }
+.evaluation-table tbody tr:last-child > * { border-bottom: 0; }
+.evaluation-table small { display: block; color: #53676d; white-space: nowrap; }
+.evaluation-editor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-inline-size: 0;
+  margin: 0;
+  padding: 12px;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.evaluation-editor legend { padding: 0 5px; font-weight: 600; }
+.evaluation-editor .evaluation-actions { align-self: end; }
+.evaluation-feedback { margin: 0; color: #14675f; }
+.evaluation-meta { margin: 8px 0; color: #53676d; overflow-wrap: anywhere; }
+.evaluation-panel progress { width: 100%; height: 8px; accent-color: #14675f; }
+.evaluation-case { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.evaluation-case summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.evaluation-case-result { border-top: 1px solid var(--line); }
+.evaluation-case-result h4 { margin: 8px 0; }
+.evaluation-diagnostics { margin: 8px 0; padding-inline-start: 20px; }
+.evaluation-trace { margin: 12px 0; }
+.evaluation-trace .evaluation-table-container { margin-top: 8px; }
+.evaluation-trace td { font-variant-numeric: tabular-nums; }
+.evaluation-comparison { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.evaluation-comparison > details > summary { cursor: pointer; font-weight: 600; }
+.evaluation-comparison > details > :not(summary) { margin-top: 12px; }
+.evaluation-comparison-choice { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.evaluation-comparison-choice legend { padding: 0; margin-bottom: 5px; font-weight: 600; }
+.evaluation-comparison-configs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 12px; }
+.evaluation-comparison-configs article { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.evaluation-comparison h4, .evaluation-comparison h5 { margin: 0; font-size: 14px; }
+.evaluation-comparison h5 { margin-bottom: 8px; }
+.evaluation-samples ul { margin: 5px 0 0; padding-inline-start: 16px; }
+.evaluation-samples summary { cursor: pointer; }
+.evaluation-table td > span + .evaluation-samples { color: #53676d; font-size: 12px; }
+[aria-labelledby="evaluation-outside-title"] h4 { margin: 0; }
+.evaluation-hits { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+.evaluation-hits li { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.evaluation-hits li span:last-child { white-space: pre-wrap; }
+
+@media (max-width: 620px) {
+  .evaluation-editor { grid-template-columns: minmax(0, 1fr); }
+  .evaluation-form > .evaluation-field, .evaluation-form > label { flex-basis: 100%; max-width: none; }
+}

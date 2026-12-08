@@ -34,13 +34,17 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+export async function request<T>(
+  path: string,
+  options?: RequestInit,
+  readJson: (response: Response) => Promise<unknown> = (response) => response.json(),
+): Promise<T> {
   const response = await fetch(`/api/v1${path}`, options);
   if (!response.ok) {
-    const error: { detail?: unknown } | null = await response.json().catch(() => null);
+    const error = await readJson(response).catch(() => null) as { detail?: unknown } | null;
     throw new ApiError(response.status, error?.detail);
   }
-  return response.json() as Promise<T>;
+  return readJson(response) as Promise<T>;
 }
 
 export async function createKnowledge(input: KnowledgeInput): Promise<KnowledgeRecord> {
