@@ -4,7 +4,7 @@ import type { FormEvent } from "react";
 import { EvaluationDatasetEditor } from "./EvaluationDatasetEditor";
 import { EvaluationRuns } from "./EvaluationRunReport";
 import { evaluationMessage, getVersion, importDataset, listDatasets, saveVersion } from "./evaluationApi";
-import type { EvaluationCaseInput, EvaluationDataset, EvaluationVersion } from "./evaluationApi";
+import type { EvaluationCase, EvaluationDataset, EvaluationVersion } from "./evaluationApi";
 
 export function Evaluation() {
   const [datasets, setDatasets] = useState<EvaluationDataset[]>([]);
@@ -83,7 +83,7 @@ export function Evaluation() {
     }
   }
 
-  async function save(cases: EvaluationCaseInput[]) {
+  async function save(cases: EvaluationCase[]) {
     if (!version || busy) return;
     setOperation("save");
     setError("");

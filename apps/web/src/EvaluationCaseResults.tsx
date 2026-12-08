@@ -36,7 +36,7 @@ const filterReasonLabels = {
 function FusionTrace({ scheme, result, expected }: {
   scheme: string;
   result: EvaluationCaseResult;
-  expected: ReadonlySet<number>;
+  expected: ReadonlySet<string>;
 }) {
   const candidates = result.recall_candidates;
   if (!candidates) return null;
@@ -89,7 +89,7 @@ function FusionTrace({ scheme, result, expected }: {
 function CaseResult({ scheme, result, expected }: {
   scheme: string;
   result: EvaluationCaseResult;
-  expected: ReadonlySet<number>;
+  expected: ReadonlySet<string>;
 }) {
   const name = SCHEME_NAMES[scheme] ?? scheme;
   const outcome = result.outcome ? outcomes[result.outcome] : result.status === "processing" ? "执行中" : "待执行";

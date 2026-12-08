@@ -16,9 +16,12 @@ from rag_service.db.evaluation import (
     EvaluationRun,
     EvaluationVersion,
     ResultStatus,
+    version_results,
 )
 from rag_service.db.models import KnowledgeChunk
 from rag_service.dependencies import AppSettings, DatabaseSession
+from rag_service.evaluation_ids import DatabaseID, DatabaseIDPath, OptionalDatabaseIDQuery
+from rag_service.evaluation_queue import lock_run_queue
 from rag_service.evaluation_reports import (
     CaseResults,
     DiagnosticReason,
@@ -35,11 +38,11 @@ router = APIRouter()
 
 
 class RunInput(BaseModel):
-    version_id: int
+    version_id: DatabaseID
 
 
 class ParticipantInput(BaseModel):
-    run_id: int = Field(gt=0, le=2**63 - 1)
+    run_id: DatabaseID
     scheme: str
 
 
@@ -115,6 +118,7 @@ async def create_run(body: RunInput, session: DatabaseSession, settings: AppSett
         if issues := await annotation_problems(session, cases):
             raise HTTPException(422, detail=issues)
 
+        await lock_run_queue(session)
         run = EvaluationRun(version_id=version.id, schemes=list(SCHEMES), configuration=configuration(settings))
         session.add(run)
         await session.flush()
@@ -156,7 +160,7 @@ def runs_with_progress():
 
 
 @router.get("/runs")
-async def list_runs(session: DatabaseSession, version_id: int | None = None):
+async def list_runs(session: DatabaseSession, version_id: OptionalDatabaseIDQuery = None):
     statement = runs_with_progress().order_by(EvaluationRun.id.desc())
     if version_id is not None:
         statement = statement.where(EvaluationRun.version_id == version_id)
@@ -167,21 +171,12 @@ async def list_runs(session: DatabaseSession, version_id: int | None = None):
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: int, session: DatabaseSession):
+async def get_run(run_id: DatabaseIDPath, session: DatabaseSession):
     row = (await session.execute(runs_with_progress().where(EvaluationRun.id == run_id))).one_or_none()
     if row is None:
         raise HTTPException(404, detail="评测运行不存在。")
     run, version, dataset, total, completed, failed = row
     return run_payload(run, version, dataset, total=total, completed=completed, failed=failed)
-
-
-def version_results(version_id: int):
-    return (
-        select(EvaluationCase, EvaluationResult)
-        .join(EvaluationResult, EvaluationResult.case_id == EvaluationCase.case_id)
-        .where(EvaluationCase.version_id == version_id)
-        .order_by(EvaluationCase.position, EvaluationResult.scheme)
-    )
 
 
 async def get_run_results(session: AsyncSession, run_id: int) -> tuple[EvaluationRun, CaseResults]:
@@ -193,14 +188,14 @@ async def get_run_results(session: AsyncSession, run_id: int) -> tuple[Evaluatio
 
 
 @router.get("/runs/{run_id}/report")
-async def get_run_report(run_id: int, session: DatabaseSession):
+async def get_run_report(run_id: DatabaseIDPath, session: DatabaseSession):
     run, results = await get_run_results(session, run_id)
     return run_report(run.schemes, results)
 
 
 @router.get("/runs/{run_id}/cases")
 async def get_run_cases(
-    run_id: int, session: DatabaseSession, reason: Annotated[DiagnosticReason | None, Query(alias="filter")] = None
+    run_id: DatabaseIDPath, session: DatabaseSession, reason: Annotated[DiagnosticReason | None, Query(alias="filter")] = None
 ):
     _, results = await get_run_results(session, run_id)
     cases = case_report(results)

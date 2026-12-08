@@ -1,6 +1,6 @@
 import json
 from collections.abc import Iterable, Iterator
-from typing import Annotated, Any
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag_service.db.evaluation import EvaluationCase, EvaluationDataset, EvaluationVersion
 from rag_service.dependencies import AppSettings, DatabaseSession
+from rag_service.evaluation_ids import DatabaseID, DatabaseIDPath, VERSION_NUMBER_MAX, VersionNumberPath
 from rag_service.evaluation_run_api import router as runs_router
 from rag_service.knowledge_text import RequiredText, check_text
 from rag_service.retrieval import validate_search_text
@@ -24,7 +25,7 @@ class CaseInput(BaseModel):
     query: RequiredText
     category: RequiredText | None = None
     tags: list[str] = Field(default_factory=list)
-    expected_knowledge_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]]
+    expected_knowledge_ids: list[DatabaseID]
 
 
 class VersionInput(BaseModel):
@@ -128,7 +129,7 @@ async def import_dataset(name: str, request: Request, session: DatabaseSession, 
 
 
 @router.post("/datasets/{dataset_id}/versions", status_code=201)
-async def save_version(dataset_id: int, body: VersionInput, session: DatabaseSession, settings: AppSettings):
+async def save_version(dataset_id: DatabaseIDPath, body: VersionInput, session: DatabaseSession, settings: AppSettings):
     cases = validate_cases(body.cases, settings)
     async with session.begin():
         dataset = await session.scalar(
@@ -141,11 +142,13 @@ async def save_version(dataset_id: int, body: VersionInput, session: DatabaseSes
             .where(EvaluationVersion.dataset_id == dataset_id)
             .order_by(desc(EvaluationVersion.number)).limit(1)
         )
+        if latest == VERSION_NUMBER_MAX:
+            raise HTTPException(409, detail="题集版本号已达到存储上限。")
         return await store_version(session, dataset, (latest or 0) + 1, cases)
 
 
 @router.get("/datasets/{dataset_id}/versions/{number}")
-async def get_version(dataset_id: int, number: int, session: DatabaseSession):
+async def get_version(dataset_id: DatabaseIDPath, number: VersionNumberPath, session: DatabaseSession):
     row = (await session.execute(
         select(EvaluationDataset, EvaluationVersion)
         .join(EvaluationVersion, EvaluationVersion.dataset_id == EvaluationDataset.id)

@@ -5,6 +5,7 @@ from time import sleep
 
 import asyncpg
 import grpc
+import httpx
 
 from fastapi.testclient import TestClient
 from pymilvus import AsyncMilvusClient
@@ -221,6 +222,109 @@ def test_worker_resumes_saved_results_and_preserves_queue_order(backend_settings
         assert client.get(queued).json()["completed_cases"] == 1
         asyncio.run(advance_evaluation(settings, 12))
         assert client.get(queued).json()["status"] == "completed"
+
+
+def test_evaluation_rejects_ids_outside_postgres_integer_ranges(backend_settings):
+    settings = backend_settings.model_copy(update={"evaluation_enabled": True})
+    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+        for bad_id in (0, -1, 2**63):
+            for suffix in ("", "/cases", "/report"):
+                assert client.get(f"{EVALUATION}/runs/{bad_id}{suffix}").status_code == 422
+            assert client.get(f"{EVALUATION}/runs", params={"version_id": bad_id}).status_code == 422
+            assert client.get(f"{EVALUATION}/datasets/{bad_id}/versions/1").status_code == 422
+            response = client.post(f"{EVALUATION}/datasets/{bad_id}/versions", json={"cases": []})
+            assert response.status_code == 422
+        for bad_version in (0, -1, 2**31):
+            assert client.get(f"{EVALUATION}/datasets/1/versions/{bad_version}").status_code == 422
+        for invalid in (0, -1, True, "1", 1.0, 2**63):
+            assert client.post(f"{EVALUATION}/runs", json={"version_id": invalid}).status_code == 422
+            assert client.post(f"{EVALUATION}/compare", json={
+                "participants": [{"run_id": invalid, "scheme": "bm25"}, {"run_id": 2, "scheme": "dense"}],
+            }).status_code == 422
+
+        # A legal bigint bound survives validation and reaches the not-found result.
+        maximum = 2**63 - 1
+        assert client.get(f"{EVALUATION}/runs/{maximum}").status_code == 404
+        assert client.get(f"{EVALUATION}/datasets/{maximum}/versions/{2**31 - 1}").status_code == 404
+
+
+def test_delayed_lower_run_never_overtakes_an_active_run(backend_settings):
+    settings = backend_settings.model_copy(update={"evaluation_enabled": True})
+    with TestClient(create_app(settings)) as client:
+        case = {"case_id": "排队", "query": "尚未有证据", "expected_knowledge_ids": []}
+        version = client.post(f"{EVALUATION}/datasets/import", params={"name": "排队提交顺序"},
+                              content=jsonl(case)).json()
+
+        async def exercise_queue():
+            dsn = make_url(settings.database_url).set(drivername="postgresql").render_as_string(hide_password=False)
+            connection = await asyncpg.connect(dsn)
+            try:
+                # Reproduce the delayed commit of a row allocated by the earlier Worker/API release.
+                async with connection.transaction():
+                    lower = await connection.fetchval(
+                        "INSERT INTO evaluation_runs (version_id, schemes, configuration) "
+                        "VALUES ($1, '[\"bm25\"]'::jsonb, '{}'::jsonb) RETURNING id", version["id"],
+                    )
+                    await connection.execute(
+                        "INSERT INTO evaluation_results (run_id, case_id, scheme) VALUES ($1, $2, 'bm25')",
+                        lower, case["case_id"],
+                    )
+                    created = await asyncio.to_thread(client.post, f"{EVALUATION}/runs", json={"version_id": version["id"]})
+                    assert created.status_code == 201, created.text
+                    higher = created.json()["id"]
+                    assert lower < higher
+                    await advance_evaluation(settings, 1)
+                    assert client.get(f"{EVALUATION}/runs/{higher}").json()["status"] == "processing"
+                await advance_evaluation(settings, 1)
+
+                assert client.get(f"{EVALUATION}/runs/{lower}").json()["status"] == "pending"
+                assert client.get(f"{EVALUATION}/runs/{higher}").json()["status"] == "processing"
+                await advance_evaluation(settings, 2)
+                assert client.get(f"{EVALUATION}/runs/{higher}").json()["status"] == "completed"
+                await advance_evaluation(settings, 1)
+                assert client.get(f"{EVALUATION}/runs/{lower}").json()["status"] == "completed"
+            finally:
+                await connection.close()
+
+        asyncio.run(exercise_queue())
+
+
+def test_evaluation_reports_embedding_timeout_and_keeps_sibling_results(backend_settings, monkeypatch):
+    settings = backend_settings.model_copy(update={"evaluation_enabled": True, "worker_max_attempts": 1})
+    query = "查询向量化超时验收"
+    original = httpx.AsyncClient.request
+    embedding_calls = 0
+
+    async def fail_first_embedding(http, method, url, **kwargs):
+        nonlocal embedding_calls
+        if url.endswith("/embeddings") and kwargs["json"]["input"] == query:
+            embedding_calls += 1
+            if embedding_calls == 1:
+                raise httpx.ReadTimeout("private timeout context", request=httpx.Request(method, url))
+        return await original(http, method, url, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fail_first_embedding)
+    with TestClient(create_app(settings)) as client:
+        case = {"case_id": "超时", "query": query, "expected_knowledge_ids": []}
+        version = client.post(f"{EVALUATION}/datasets/import", params={"name": "检索超时"},
+                              content=jsonl(case)).json()
+        run = client.post(f"{EVALUATION}/runs", json={"version_id": version["id"]}).json()
+        path = f"{EVALUATION}/runs/{run['id']}"
+        asyncio.run(advance_evaluation(settings, 4))
+        progress = client.get(path).json()
+        assert (progress["status"], progress["completed_cases"], progress["failed_cases"]) == (
+            "completed_with_failures", 1, 1,
+        )
+        rows = client.get(f"{path}/cases", params={"filter": "failed"}).json()
+        results = rows[0]["results"]
+        failure = results["dense"]
+        assert (failure["status"], failure["error_stage"], failure["error_summary"]) == (
+            "failed", "embedding", "硅基流动请求超时。",
+        )
+        assert failure["diagnostics"] == [{"reason": "failed", "knowledge_id": None}]
+        assert "embedding" in failure["timings_ms"]
+        assert all(results[name]["status"] == "succeeded" for name in ("bm25", "rrf", "rrf_rerank"))
+        assert embedding_calls == 3
 
 
 def test_bm25_excludes_milvus_candidates_until_knowledge_is_indexed(backend_settings, model_server, monkeypatch):

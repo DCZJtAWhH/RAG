@@ -1,6 +1,6 @@
 import { Button, Input, Select } from "antd";
 import { useEffect, useRef, useState } from "react";
-import type { EvaluationCaseInput, EvaluationVersion } from "./evaluationApi";
+import type { EvaluationCase, EvaluationVersion } from "./evaluationApi";
 
 interface DraftCase {
   case_id: string;
@@ -14,7 +14,7 @@ interface Props {
   version: EvaluationVersion;
   busy: boolean;
   saving: boolean;
-  onSave: (cases: EvaluationCaseInput[]) => void;
+  onSave: (cases: EvaluationCase[]) => void;
 }
 
 export function EvaluationDatasetEditor({ version, busy, saving, onSave }: Props) {
@@ -51,10 +51,7 @@ export function EvaluationDatasetEditor({ version, busy, saving, onSave }: Props
     onSave(draft.map(({ ids, category, ...item }) => ({
       ...item,
       category: category.trim() ? category : null,
-      expected_knowledge_ids: ids.split(/[\s,，]+/).filter(Boolean).map((id) => {
-        const value = Number(id);
-        return /^\d+$/.test(id) && Number.isSafeInteger(value) ? value : id;
-      }),
+      expected_knowledge_ids: ids.split(/[\s,，]+/).filter(Boolean),
     })));
   }
 

@@ -3,7 +3,7 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, Text, UniqueConstraint, Uuid, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -38,6 +38,7 @@ class EvaluationCase(Base):
     category: Mapped[str | None] = mapped_column(Text)
     tags: Mapped[list[str]] = mapped_column(JSONB)
     expected_knowledge_ids: Mapped[list[int]] = mapped_column(JSONB)
+
 
 class RunStatus(StrEnum):
     PENDING = "pending"
@@ -86,3 +87,12 @@ class EvaluationResult(Base):
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error_stage: Mapped[str | None] = mapped_column(Text)
     error_summary: Mapped[str | None] = mapped_column(Text)
+
+
+def version_results(version_id: int):
+    return (
+        select(EvaluationCase, EvaluationResult)
+        .join(EvaluationResult, EvaluationResult.case_id == EvaluationCase.case_id)
+        .where(EvaluationCase.version_id == version_id)
+        .order_by(EvaluationCase.position, EvaluationResult.scheme)
+    )

@@ -13,6 +13,7 @@ from rag_service.db.evaluation import (
     EvaluationRun,
     ResultStatus,
     RunStatus,
+    version_results,
 )
 from rag_service.settings import Settings
 
@@ -22,16 +23,15 @@ class EvaluationClaim(NamedTuple):
     result: EvaluationResult
 
 
+async def lock_run_queue(session: AsyncSession) -> None:
+    # Serialize run ID allocation with claims across Worker processes in this database.
+    await session.execute(select(func.pg_advisory_xact_lock(0x524147, 0x4556414C)))
+
+
 async def next_item(session: AsyncSession, run: EvaluationRun):
     return (await session.execute(
-        select(EvaluationCase, EvaluationResult)
-        .join(EvaluationResult, EvaluationResult.case_id == EvaluationCase.case_id)
-        .where(
-            EvaluationCase.version_id == run.version_id,
-            EvaluationResult.run_id == run.id,
-            EvaluationResult.status.in_(ACTIVE_RESULT),
-        )
-        .order_by(EvaluationCase.position, EvaluationResult.scheme)
+        version_results(run.version_id)
+        .where(EvaluationResult.run_id == run.id, EvaluationResult.status.in_(ACTIVE_RESULT))
         .limit(1)
     )).one_or_none()
 
@@ -56,10 +56,11 @@ async def claim_evaluation(
     sessions: async_sessionmaker[AsyncSession], settings: Settings
 ) -> EvaluationClaim | None:
     async with sessions.begin() as session:
-        # Lock the oldest active run. Other workers must not skip it to claim later runs.
+        await lock_run_queue(session)
+        # Finish an active run first, even if an earlier ID became visible after it started.
         run = await session.scalar(
             select(EvaluationRun).where(EvaluationRun.status.in_(ACTIVE_RUN))
-            .order_by(EvaluationRun.id).limit(1).with_for_update()
+            .order_by((EvaluationRun.status == RunStatus.PROCESSING).desc(), EvaluationRun.id).limit(1).with_for_update()
         )
         if run is None:
             return None

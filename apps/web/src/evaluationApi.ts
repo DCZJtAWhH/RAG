@@ -1,3 +1,4 @@
+import { LosslessNumber, parse, stringify } from "lossless-json";
 import { ApiError, request } from "./api";
 
 const path = "/evaluation";
@@ -7,12 +8,8 @@ export interface EvaluationCase {
   query: string;
   category: string | null;
   tags: string[];
-  expected_knowledge_ids: number[];
+  expected_knowledge_ids: string[];
 }
-
-export type EvaluationCaseInput = Omit<EvaluationCase, "expected_knowledge_ids"> & {
-  expected_knowledge_ids: (number | string)[];
-};
 
 export interface EvaluationVersionSummary {
   id: number;
@@ -83,7 +80,7 @@ export interface EvaluationComparisonResult {
 }
 
 export interface EvaluationHit {
-  knowledge_id: number;
+  knowledge_id: string;
   rank: number;
   category: string;
   questions: string[];
@@ -95,17 +92,17 @@ export type EvaluationDiagnosticReason = "miss" | "state_filtered" | "category_m
 
 export interface EvaluationDiagnostic {
   reason: EvaluationDiagnosticReason;
-  knowledge_id: number | null;
+  knowledge_id: string | null;
 }
 
 export interface EvaluationRecallCandidate {
-  knowledge_id: number;
+  knowledge_id: string;
   rank: number;
   filter_reason?: "state_filtered" | "category_mismatch" | "missing_knowledge" | null;
 }
 
 export interface EvaluationFilteredCandidate {
-  knowledge_id: number;
+  knowledge_id: string;
   rank: number;
   recall_rank: number;
   rerank_rank?: number | null;
@@ -143,13 +140,27 @@ export const SCHEME_NAMES: Record<string, string> = {
   rrf_rerank: "RRF + 精排",
 };
 
+function requestEvaluation<T>(url: string, options?: RequestInit) {
+  return request<T>(url, options, async (response) => parse(await response.text(), (key, value) => {
+    if (key === "knowledge_id" && value !== null) return String(value);
+    if (key === "expected_knowledge_ids" && Array.isArray(value)) return value.map(String);
+    return value;
+  }, {
+    // Retain integer text before JavaScript can round a knowledge ID.
+    parseNumber(source) {
+      const value = Number(source);
+      return /^-?\d+$/.test(source) && !Number.isSafeInteger(value) ? source : value;
+    },
+  }));
+}
+
 export function listDatasets(signal?: AbortSignal) {
-  return request<EvaluationDataset[]>(`${path}/datasets`, { signal });
+  return requestEvaluation<EvaluationDataset[]>(`${path}/datasets`, { signal });
 }
 
 export function importDataset(name: string, file: File) {
   const params = new URLSearchParams({ name });
-  return request<EvaluationVersion>(`${path}/datasets/import?${params}`, {
+  return requestEvaluation<EvaluationVersion>(`${path}/datasets/import?${params}`, {
     method: "POST",
     headers: { "Content-Type": "application/x-ndjson" },
     body: file,
@@ -157,20 +168,27 @@ export function importDataset(name: string, file: File) {
 }
 
 export function getVersion(datasetId: number, version: number, signal?: AbortSignal) {
-  return request<EvaluationVersion>(`${path}/datasets/${datasetId}/versions/${version}`, { signal });
+  return requestEvaluation<EvaluationVersion>(`${path}/datasets/${datasetId}/versions/${version}`, { signal });
 }
 
 function post<T>(url: string, data: unknown, signal?: AbortSignal) {
-  return request<T>(url, {
+  return requestEvaluation<T>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
+    body: stringify(data),
     signal,
   });
 }
 
-export function saveVersion(datasetId: number, cases: EvaluationCaseInput[]) {
-  return post<EvaluationVersion>(`${path}/datasets/${datasetId}/versions`, { cases });
+export function saveVersion(datasetId: number, cases: EvaluationCase[]) {
+  const payload = cases.map((item) => ({
+    ...item,
+    expected_knowledge_ids: item.expected_knowledge_ids.map((id) => {
+      const digits = id.replace(/^0+(?=\d)/, "");
+      return /^\d{1,19}$/.test(digits) ? new LosslessNumber(digits) : id;
+    }),
+  }));
+  return post<EvaluationVersion>(`${path}/datasets/${datasetId}/versions`, { cases: payload });
 }
 
 export function createRun(versionId: number) {
@@ -178,19 +196,19 @@ export function createRun(versionId: number) {
 }
 
 export function listRuns(versionId: number, signal?: AbortSignal) {
-  return request<EvaluationRun[]>(`${path}/runs?version_id=${versionId}`, { signal });
+  return requestEvaluation<EvaluationRun[]>(`${path}/runs?version_id=${versionId}`, { signal });
 }
 
 export function getRun(runId: number, signal?: AbortSignal) {
-  return request<EvaluationRun>(`${path}/runs/${runId}`, { signal });
+  return requestEvaluation<EvaluationRun>(`${path}/runs/${runId}`, { signal });
 }
 
 export function getReport(runId: number, signal?: AbortSignal) {
-  return request<EvaluationReport>(`${path}/runs/${runId}/report`, { signal });
+  return requestEvaluation<EvaluationReport>(`${path}/runs/${runId}/report`, { signal });
 }
 
 export function getCaseResults(runId: number, signal?: AbortSignal) {
-  return request<EvaluationCaseReport[]>(`${path}/runs/${runId}/cases`, { signal });
+  return requestEvaluation<EvaluationCaseReport[]>(`${path}/runs/${runId}/cases`, { signal });
 }
 
 export function compareEvaluation(participants: EvaluationParticipant[], signal?: AbortSignal) {
