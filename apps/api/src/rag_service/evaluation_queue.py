@@ -86,6 +86,7 @@ async def claim_evaluation(
             result.claim_token = uuid4()
             result.lease_expires_at = now + timedelta(seconds=settings.worker_lease_seconds)
             result.next_retry_at = None
+            result.payload = result.error_stage = result.error_summary = None
             return EvaluationClaim(case, result)
 
         await finalize_run(session, run)

@@ -1,8 +1,9 @@
 from functools import cache
 from hashlib import sha256
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,8 +19,9 @@ from rag_service.db.evaluation import (
 )
 from rag_service.db.models import KnowledgeChunk
 from rag_service.dependencies import AppSettings, DatabaseSession
-from rag_service.evaluation_reports import case_report, scheme_report
-from rag_service.evaluation_retrieval import BM25_TOP_K, FINAL_TOP_K, SCHEMES
+from rag_service.evaluation_reports import DiagnosticReason, case_report, scheme_report
+from rag_service.evaluation_retrieval import BM25_TOP_K, DENSE_TOP_K, FINAL_TOP_K, FUSION_TOP_K, SCHEMES
+from rag_service.integrations.siliconflow import EMBEDDING_MODEL, RERANK_MODEL
 from rag_service.settings import Settings
 
 router = APIRouter()
@@ -43,8 +45,8 @@ def installed_code_version() -> str:
 
 def configuration(settings: Settings) -> dict:
     return {
-        "models": {"bm25": "Milvus BM25"},
-        "top_k": {"bm25": BM25_TOP_K, "final": FINAL_TOP_K},
+        "models": {"bm25": "Milvus BM25", "embedding": EMBEDDING_MODEL, "rerank": RERANK_MODEL},
+        "top_k": {"bm25": BM25_TOP_K, "dense": DENSE_TOP_K, "fusion": FUSION_TOP_K, "final": FINAL_TOP_K},
         "code_version": settings.evaluation_code_version or installed_code_version(),
     }
 
@@ -176,12 +178,20 @@ async def get_run_results(
 async def get_run_report(run_id: int, session: DatabaseSession):
     run, results = await get_run_results(session, run_id)
     return {"schemes": {
-        scheme: scheme_report([(case, result) for case, result in results if result.scheme == scheme])
+        scheme: scheme_report(scheme, [(case, result) for case, result in results if result.scheme == scheme])
         for scheme in run.schemes
     }}
 
 
 @router.get("/runs/{run_id}/cases")
-async def get_run_cases(run_id: int, session: DatabaseSession):
+async def get_run_cases(
+    run_id: int, session: DatabaseSession, reason: Annotated[DiagnosticReason | None, Query(alias="filter")] = None
+):
     _, results = await get_run_results(session, run_id)
-    return case_report(results)
+    cases = case_report(results)
+    if reason is None:
+        return cases
+    return [
+        case for case in cases
+        if any(event["reason"] == reason for result in case["results"].values() for event in result["diagnostics"])
+    ]

@@ -54,14 +54,14 @@ async def index_one(
 
 
 async def evaluate_one(
-    sessions: async_sessionmaker[AsyncSession], index: MilvusIndex, settings: Settings
+    sessions: async_sessionmaker[AsyncSession], models: SiliconFlow, index: MilvusIndex, settings: Settings
 ) -> bool:
     claim = await claim_evaluation(sessions, settings)
     if claim is None:
         return False
 
     try:
-        attempt = await evaluate_retrieval(sessions, index, claim.case, settings)
+        attempt = await evaluate_retrieval(sessions, index, models, claim.case, claim.result.scheme, settings)
     except Exception:
         logger.exception(
             "Evaluation failed for run %s, case %s, scheme %s",
@@ -92,7 +92,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 logger.warning("PostgreSQL indexing operation failed (%s)", type(error).__name__)
             if settings.evaluation_enabled:
                 try:
-                    worked = await evaluate_one(sessions, index, settings) or worked
+                    worked = await evaluate_one(sessions, models, index, settings) or worked
                 except (SQLAlchemyError, OSError) as error:
                     if once:
                         raise

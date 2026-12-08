@@ -4,7 +4,7 @@ import json
 from grpc import RpcError, StatusCode
 from pymilvus import AnnSearchRequest, AsyncMilvusClient, DataType, Function, FunctionType, MilvusClient, RRFRanker
 from pymilvus.client.types import LoadState
-from pymilvus.exceptions import DataNotMatchException, DataTypeNotMatchException, MilvusException, ParamError
+from pymilvus.exceptions import DataNotMatchException, DataTypeNotMatchException, ErrorCode, MilvusException, ParamError
 
 from rag_service.integrations.errors import UpstreamError
 from rag_service.integrations.siliconflow import EMBEDDING_DIMENSIONS
@@ -40,6 +40,17 @@ def _error_code(error: MilvusException | RpcError | OSError) -> int | StatusCode
     if isinstance(error, MilvusException):
         return error.code
     return None
+
+
+def _recall_error(error: MilvusException | RpcError | OSError, label: str) -> UpstreamError:
+    code = _error_code(error)
+    if code == StatusCode.DEADLINE_EXCEEDED:
+        summary = "超时"
+    elif code in (StatusCode.RESOURCE_EXHAUSTED, ErrorCode.RATE_LIMIT):
+        summary = "受限"
+    else:
+        summary = "失败"
+    return UpstreamError(f"Milvus {label}召回{summary}。", retryable=code not in MILVUS_PERMANENT_ERROR_CODES)
 
 
 def connection_options(settings: Settings) -> dict:
@@ -197,30 +208,54 @@ class MilvusIndex:
         if len(rows) != 1 or rows[0].get(ID_FIELD) != knowledge_id:
             raise UpstreamError("Milvus 索引尚未达到可查询状态。", retryable=True)
 
-    async def hybrid_search(self, vector: list[float], query: str, category: str | None) -> list[int]:
+    async def hybrid_search(
+        self,
+        vector: list[float],
+        query: str,
+        category: str | None,
+        *,
+        dense_top_k: int | None = None,
+        bm25_top_k: int | None = None,
+        fusion_top_k: int | None = None,
+    ) -> list[int]:
         filters = {}
         if category is not None:
             filters = {"expr": f"{CATEGORY_FIELD} == {{category}}", "expr_params": {"category": category}}
         searches = [
-            AnnSearchRequest([vector], DENSE_FIELD, {"metric_type": DENSE_METRIC}, self.dense_top_k, **filters),
-            AnnSearchRequest([query], SPARSE_FIELD, {"metric_type": SPARSE_METRIC}, self.bm25_top_k, **filters),
+            AnnSearchRequest(
+                [vector], DENSE_FIELD, {"metric_type": DENSE_METRIC}, dense_top_k or self.dense_top_k, **filters
+            ),
+            AnnSearchRequest(
+                [query], SPARSE_FIELD, {"metric_type": SPARSE_METRIC}, bm25_top_k or self.bm25_top_k, **filters
+            ),
         ]
         try:
             results = await self.client.hybrid_search(
                 self.collection,
                 reqs=searches,
                 ranker=RRFRanker(),
-                limit=self.fusion_top_k,
+                limit=fusion_top_k or self.fusion_top_k,
                 consistency_level="Strong",
                 timeout=self.timeout,
             )
         except MILVUS_OPERATION_ERRORS as error:
-            raise UpstreamError(
-                "Milvus 混合召回失败。", retryable=_error_code(error) not in MILVUS_PERMANENT_ERROR_CODES
-            ) from error
+            if dense_top_k is bm25_top_k is fusion_top_k is None:
+                raise UpstreamError(
+                    "Milvus 混合召回失败。", retryable=_error_code(error) not in MILVUS_PERMANENT_ERROR_CODES
+                ) from error
+            raise _recall_error(error, "混合") from error
         return [hit[ID_FIELD] for hit in results[0]] if results else []
 
-    async def bm25_search(self, query: str, category: str | None, limit: int) -> list[int]:
+    async def _single_search(
+        self,
+        data: str | list[float],
+        category: str | None,
+        limit: int,
+        *,
+        field: str,
+        metric: str,
+        label: str,
+    ) -> list[int]:
         filters = {}
         if category is not None:
             filters = {
@@ -230,21 +265,20 @@ class MilvusIndex:
         try:
             results = await self.client.search(
                 self.collection,
-                data=[query],
-                anns_field=SPARSE_FIELD,
-                search_params={"metric_type": SPARSE_METRIC},
+                data=[data],
+                anns_field=field,
+                search_params={"metric_type": metric},
                 limit=limit,
                 consistency_level="Strong",
                 timeout=self.timeout,
                 **filters,
             )
         except MILVUS_OPERATION_ERRORS as error:
-            code = _error_code(error)
-            if code == StatusCode.DEADLINE_EXCEEDED:
-                summary = "Milvus BM25 召回超时。"
-            elif code == StatusCode.RESOURCE_EXHAUSTED:
-                summary = "Milvus BM25 召回受限。"
-            else:
-                summary = "Milvus BM25 召回失败。"
-            raise UpstreamError(summary, retryable=code not in MILVUS_PERMANENT_ERROR_CODES) from error
+            raise _recall_error(error, label) from error
         return [hit[ID_FIELD] for hit in results[0]] if results else []
+
+    async def bm25_search(self, query: str, category: str | None, limit: int) -> list[int]:
+        return await self._single_search(query, category, limit, field=SPARSE_FIELD, metric=SPARSE_METRIC, label="BM25")
+
+    async def dense_search(self, vector: list[float], category: str | None, limit: int) -> list[int]:
+        return await self._single_search(vector, category, limit, field=DENSE_FIELD, metric=DENSE_METRIC, label="向量")

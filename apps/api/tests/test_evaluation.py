@@ -11,7 +11,8 @@ from pymilvus import AsyncMilvusClient
 from sqlalchemy.engine import make_url
 
 from rag_service.app import create_app
-from rag_service.worker import run_worker
+from rag_service.backend import connect_backend
+from rag_service.worker import evaluate_one, run_worker
 
 
 EVALUATION = "/api/v1/evaluation"
@@ -19,6 +20,12 @@ EVALUATION = "/api/v1/evaluation"
 
 def jsonl(*cases):
     return "\n".join(json.dumps(case, ensure_ascii=False) for case in cases).encode()
+
+
+async def advance_evaluation(settings, items):
+    async with connect_backend(settings) as (sessions, index, models):
+        for _ in range(items):
+            assert await evaluate_one(sessions, models, index, settings)
 
 
 def test_evaluation_requires_test_deployment_opt_in(knowledge_client):
@@ -92,7 +99,8 @@ def test_bm25_run_validates_annotations_and_reports_indexed_knowledge(backend_se
         assert run["status"] == "pending"
         assert run["total_cases"] == 2
         assert run["configuration"] == {
-            "models": {"bm25": "Milvus BM25"}, "top_k": {"bm25": 50, "final": 10}, "code_version": "test-1"
+            "models": {"bm25": "Milvus BM25", "embedding": "BAAI/bge-m3", "rerank": "BAAI/bge-reranker-v2-m3"},
+            "top_k": {"bm25": 50, "dense": 50, "fusion": 50, "final": 10}, "code_version": "test-1",
         }
         path = f"{EVALUATION}/runs/{run['id']}"
         assert client.get(f"{path}/report").json()["schemes"]["bm25"]["hit_at_10"] == {
@@ -101,7 +109,7 @@ def test_bm25_run_validates_annotations_and_reports_indexed_knowledge(backend_se
 
         # Run creation above succeeded while the annotated record was still awaiting indexing.
         asyncio.run(run_worker(settings, once=True))
-        asyncio.run(run_worker(settings, once=True))
+        asyncio.run(advance_evaluation(settings, 7))
         done = client.get(path).json()
         assert done["status"] == "completed"
         assert done["completed_cases"] == 2
@@ -139,7 +147,9 @@ def test_worker_resumes_saved_results_and_preserves_queue_order(backend_settings
         running = f"{EVALUATION}/runs/{first_id}"
         queued = f"{EVALUATION}/runs/{next_id}"
 
-        async def search(*args, data, **kwargs):
+        async def search(*args, data, anns_field, **kwargs):
+            if anns_field != "sparse":
+                return [[]]
             query = data[0]
             calls.append(query)
             if query == "中断" and calls.count(query) == 1:
@@ -168,6 +178,7 @@ def test_worker_resumes_saved_results_and_preserves_queue_order(backend_settings
         entered = None
         monkeypatch.setattr(AsyncMilvusClient, "search", search)
         asyncio.run(run_worker(settings, once=True))
+        asyncio.run(advance_evaluation(settings, 3))
         committed = client.get(f"{running}/cases").json()[0]
         assert committed["results"]["bm25"]["status"] == "succeeded"
         asyncio.run(interrupt())
@@ -185,11 +196,9 @@ def test_worker_resumes_saved_results_and_preserves_queue_order(backend_settings
                 await connection.close()
 
         asyncio.run(expire_interrupted_lease())
-        asyncio.run(run_worker(settings, once=True))
-        asyncio.run(run_worker(settings, once=True))
+        asyncio.run(advance_evaluation(settings, 5))
         sleep(settings.worker_retry_delay_seconds)
-        asyncio.run(run_worker(settings, once=True))
-        asyncio.run(run_worker(settings, once=True))
+        asyncio.run(advance_evaluation(settings, 8))
 
         run = client.get(running).json()
         assert run["status"] == "completed_with_failures"
@@ -208,10 +217,9 @@ def test_worker_resumes_saved_results_and_preserves_queue_order(backend_settings
             "value": 0.25, "sample_count": 4
         }
         assert calls == ["已保存", "中断", "中断", "限流", "限流", "最后一题"]
-        asyncio.run(run_worker(settings, once=True))
+        asyncio.run(advance_evaluation(settings, 4))
         assert client.get(queued).json()["completed_cases"] == 1
-        for _ in range(3):
-            asyncio.run(run_worker(settings, once=True))
+        asyncio.run(advance_evaluation(settings, 12))
         assert client.get(queued).json()["status"] == "completed"
 
 
