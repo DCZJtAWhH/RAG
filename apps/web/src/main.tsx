@@ -3,6 +3,8 @@ import { ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Evaluation } from "./Evaluation";
+import { listDatasets } from "./evaluationApi";
 import { KnowledgeForm } from "./KnowledgeForm";
 import { KnowledgeList } from "./KnowledgeList";
 import { RetrievalDebug } from "./RetrievalDebug";
@@ -14,18 +16,30 @@ const pages = [
   { id: "retrieval", label: "检索调试", component: RetrievalDebug },
 ];
 
-function activePage() {
-  return pages.find(({ id }) => location.hash === `#${id}`) ?? pages[0];
-}
+const evaluationPage = { id: "evaluation", label: "检索评测", component: Evaluation };
 
 function AdminConsole() {
-  const [page, setPage] = useState(activePage);
+  const [hash, setHash] = useState(location.hash);
+  const [evaluationEnabled, setEvaluationEnabled] = useState(false);
+  const availablePages = evaluationEnabled ? [...pages, evaluationPage] : pages;
+  const page = availablePages.find(({ id }) => hash === `#${id}`) ?? pages[0];
+
   useEffect(() => {
     function updatePage() {
-      setPage(activePage());
+      setHash(location.hash);
     }
     window.addEventListener("hashchange", updatePage);
     return () => window.removeEventListener("hashchange", updatePage);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listDatasets(controller.signal)
+      .then(() => {
+        if (!controller.signal.aborted) setEvaluationEnabled(true);
+      })
+      .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   const Page = page.component;
@@ -53,7 +67,7 @@ function AdminConsole() {
             知识库管理台
           </div>
           <nav aria-label="管理台导航">
-            {pages.map(({ id, label }) => (
+            {availablePages.map(({ id, label }) => (
               <a key={id} href={`#${id}`} aria-current={page.id === id ? "page" : undefined}>{label}</a>
             ))}
           </nav>
